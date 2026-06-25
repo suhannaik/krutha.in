@@ -1,0 +1,17 @@
+{
+  "name": "Krutha",
+  "short_name": "Krutha",
+  "description": "Your AI Agricultural Guru",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#F8F9F5",
+  "theme_color": "#15803d",
+  "icons": [
+    {
+      "src": "/logo.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

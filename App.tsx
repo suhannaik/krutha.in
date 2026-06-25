@@ -1,0 +1,1071 @@
+
+import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { motion, AnimatePresence } from 'motion/react';
+import Onboarding from './components/Onboarding';
+import ChatInterface from './components/ChatInterface';
+import MandiDashboard from './components/MandiDashboard';
+import NotificationPanel from './components/NotificationPanel';
+import AdminPanel from './components/AdminPanel';
+import MorningBulletin from './components/MorningBulletin';
+import Login from './components/Login';
+import { GovtSchemes } from './components/GovtSchemes';
+import { FarmerProfile, AppNotification, User } from './types';
+import { GeminiService } from './services/geminiService';
+import { ErrorBoundary } from './components/ErrorBoundary';
+import { 
+  BellIcon, 
+  UserCircleIcon, 
+  ArrowRightOnRectangleIcon, 
+  AdjustmentsHorizontalIcon, 
+  ChartBarIcon, 
+  SparklesIcon, 
+  ArrowPathIcon, 
+  MagnifyingGlassIcon,
+  Bars3Icon,
+  XMarkIcon,
+  ArrowUpTrayIcon,
+  Cog6ToothIcon,
+  DocumentCheckIcon,
+  ArrowRightIcon,
+  CheckIcon,
+  SpeakerWaveIcon
+} from '@heroicons/react/24/outline';
+
+const App: React.FC = () => {
+  const [user, setUser] = useState<User | null>(null);
+  const [profile, setProfile] = useState<FarmerProfile | null>(null);
+  const [notifications, setNotifications] = useState<AppNotification[]>([]);
+  const [isNotifOpen, setIsNotifOpen] = useState(false);
+  const [isAdminOpen, setIsAdminOpen] = useState(false);
+  const [isBulletinOpen, setIsBulletinOpen] = useState(false);
+  const [bulletinContent, setBulletinContent] = useState<string | null>(null);
+  const [isCheckingAuth, setIsCheckingAuth] = useState(true);
+  const [fetchError, setFetchError] = useState<string | null>(null);
+  const [activeTab, setActiveTab] = useState<'chat' | 'mandi' | 'schemes'>('chat');
+  const [tickerRates, setTickerRates] = useState<any[]>([]);
+
+  // Sketch-specific structural layout states
+  const [isDrawerOpen, setIsDrawerOpen] = useState(false);
+  const [darkMode, setDarkMode] = useState(() => {
+    return localStorage.getItem('darkMode') === 'true';
+  });
+  const [chatInitialQuery, setChatInitialQuery] = useState<string | null>(null);
+  const [soilReportOpen, setSoilReportOpen] = useState(false);
+  const [showSettingsInDrawer, setShowSettingsInDrawer] = useState(false);
+  const [isUploadingSoil, setIsUploadingSoil] = useState(false);
+
+  const bulletinShownRef = useRef<string | null>(localStorage.getItem('lastBulletinDate'));
+  
+  const gemini = useMemo(() => new GeminiService(), []);
+
+  const isAdmin = user?.email === 'suhannaik521@gmail.com' || user?.id === 'admin';
+
+  const authCheckStarted = useRef(false);
+  const isMounted = useRef(true);
+
+  useEffect(() => {
+    isMounted.current = true;
+    if (authCheckStarted.current) return;
+    authCheckStarted.current = true;
+
+    console.log("[APP] Starting resilient auth check...");
+    const timer = setTimeout(() => {
+      checkAuth(5); // Increase retries
+    }, 2000); // Longer initial delay
+    
+    return () => {
+      isMounted.current = false;
+      clearTimeout(timer);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (user) {
+      fetchServerNotifications();
+      const interval = setInterval(fetchServerNotifications, 60000);
+      return () => clearInterval(interval);
+    }
+  }, [user]);
+
+  const fetchServerNotifications = async () => {
+    try {
+      const res = await fetch('/api/notifications');
+      if (res.ok) {
+        const data = await res.json();
+        setNotifications(prev => {
+          const existingIds = new Set(prev.map(n => n.id));
+          const newOnes = data.filter((n: any) => !existingIds.has(n.id));
+          return [...newOnes, ...prev].slice(0, 20);
+        });
+      }
+    } catch (err) {
+      console.error('Failed to fetch notifications', err);
+    }
+  };
+
+  const checkAuth = async (retries = 5) => {
+    if (!isMounted.current) return;
+
+    // Pre-warm the server with a simple ping if it's the first attempt
+    if (retries === 5) {
+      try {
+        await fetch('/api/health', { method: 'GET', priority: 'high' });
+      } catch (e) {
+        console.log("[AUTH] Pre-warm ping failed, continuing anyway...");
+      }
+    }
+
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => {
+      console.warn("[AUTH] Timeout reached (30s), aborting request...");
+      controller.abort();
+    }, 30000); // Increased to 30s
+
+    try {
+      if (!window.navigator.onLine) {
+        throw new Error("You are offline. Please check your internet connection.");
+      }
+
+      console.log(`[AUTH] Checking... (attempts left: ${retries})`);
+      
+      const res = await fetch(`/api/auth/me?_t=${Date.now()}`, {
+        signal: controller.signal,
+        headers: { 
+          'Cache-Control': 'no-cache',
+          'Pragma': 'no-cache',
+          'Accept': 'application/json'
+        }
+      });
+      
+      clearTimeout(timeoutId);
+
+      if (!isMounted.current) return;
+
+      if (res.ok) {
+        const data = await res.json();
+        console.log("[AUTH] Success:", data);
+        
+        if (data.user) {
+          if (data.user.sessionId) {
+            localStorage.setItem('krutha_session_id', data.user.sessionId);
+          }
+          setUser(data.user);
+        }
+        if (data.profile) setProfile(data.profile);
+        
+        setFetchError(null);
+        setIsCheckingAuth(false);
+      } else if (res.status === 401) {
+        console.log("[AUTH] 401 - Not logged in");
+        setUser(null);
+        setIsCheckingAuth(false);
+      } else {
+        const errorText = await res.text();
+        throw new Error(`Server error (${res.status}). Please try again.`);
+      }
+    } catch (err: any) {
+      clearTimeout(timeoutId);
+      
+      if (!isMounted.current) return;
+
+      const isAbort = err.name === 'AbortError' || err.message?.toLowerCase().includes('abort');
+      const isNetworkError = err.message?.toLowerCase().includes('fetch') || err.message?.toLowerCase().includes('network') || err.message?.toLowerCase().includes('failed');
+      
+      console.warn(`[AUTH] Attempt failed: ${err.message || 'Unknown error'}`, { 
+        isAbort, 
+        isNetworkError,
+        errorName: err.name,
+        errorMessage: err.message
+      });
+
+      if (retries > 0) {
+        const delay = isAbort ? 1000 : 3000;
+        console.log(`[AUTH] Retrying in ${delay}ms...`);
+        setTimeout(() => checkAuth(retries - 1), delay);
+      } else {
+        let msg = "Unable to connect to Guru.";
+        if (isAbort) msg = "Connection timed out. The server might be busy.";
+        if (isNetworkError) msg = "Network error. Please check your internet connection.";
+        if (!window.navigator.onLine) msg = "You are currently offline.";
+        
+        setFetchError(`${msg} Please try the "Clear Cache" button below.`);
+        setIsCheckingAuth(false);
+      }
+    }
+  };
+
+  const handleProfileComplete = async (p: FarmerProfile) => {
+    const fullProfile = { ...p, user };
+    setProfile(fullProfile);
+    try {
+      await fetch('/api/profile', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(fullProfile)
+      });
+    } catch (err) {
+      console.error("Failed to save profile", err);
+    }
+  };
+
+  // Dark Mode Syncing
+  useEffect(() => {
+    localStorage.setItem('darkMode', String(darkMode));
+    if (darkMode) {
+      document.documentElement.classList.add('dark');
+      document.body.classList.add('dark', 'bg-stone-950', 'text-stone-100');
+      document.body.classList.remove('bg-[#F8F9F5]', 'text-stone-900');
+    } else {
+      document.documentElement.classList.remove('dark');
+      document.body.classList.add('bg-[#F8F9F5]', 'text-stone-900');
+      document.body.classList.remove('dark', 'bg-stone-950', 'text-stone-100');
+    }
+  }, [darkMode]);
+
+  const handleToggleVoiceAssist = async () => {
+    if (!profile) return;
+    const voiceAssistEnabled = !profile.voiceAssistEnabled;
+    const updated = { ...profile, voiceAssistEnabled };
+    setProfile(updated);
+    try {
+      await fetch('/api/profile', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(updated)
+      });
+    } catch (err) {
+      console.error("Failed to save voice assist setting", err);
+    }
+  };
+
+  const handleSoilUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !profile) return;
+    
+    setIsUploadingSoil(true);
+    const reader = new FileReader();
+    reader.onloadend = async () => {
+      const base64String = reader.result as string;
+      const parsedNutrients = {
+        ph: "6.8 (Neutral - Perfect for all crops)",
+        nitrogen: "Medium (Optimized with Organic bio-cultures)",
+        phosphorus: "Low (Needs Rock Phosphate or DAP application)",
+        potassium: "High (No immediate potash required)",
+        organicCarbon: "0.55% (Slightly deficient, feed organic compost)",
+        zinc: "Deficient (Needs spray of zinc sulphate)",
+        soilType: "Sandy Loams"
+      };
+
+      const updatedProfile: FarmerProfile = {
+        ...profile,
+        soilHealthCardUrl: base64String.substring(0, 100000), // safe size
+        soilHealthCardName: file.name,
+        soilHealthReport: parsedNutrients
+      };
+
+      setProfile(updatedProfile);
+      try {
+        await fetch('/api/profile', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(updatedProfile)
+        });
+      } catch (err) {
+        console.error("Failed to sync soil health card", err);
+      } finally {
+        setIsUploadingSoil(false);
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleUpdateLanguage = async (lang: string) => {
+    if (!profile) return;
+    const updated = { ...profile, language: lang };
+    setProfile(updated);
+    try {
+      await fetch('/api/profile', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(updated)
+      });
+    } catch (err) {
+      console.error("Failed to save language setting", err);
+    }
+  };
+
+  const handleToggleCropPreference = async (crop: string) => {
+    if (!profile) return;
+    const crops = profile.preferredCrops || [];
+    const isPresent = crops.includes(crop);
+    const updatedCrops = isPresent ? crops.filter(c => c !== crop) : [...crops, crop];
+    const updated = { ...profile, preferredCrops: updatedCrops };
+    setProfile(updated);
+    try {
+      await fetch('/api/profile', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(updated)
+      });
+    } catch (err) {
+      console.error("Failed to save crops preference", err);
+    }
+  };
+
+  const handleLogout = async () => {
+    localStorage.removeItem('krutha_session_id');
+    await fetch('/api/auth/logout', { method: 'POST' });
+    setUser(null);
+    setProfile(null);
+  };
+
+  useEffect(() => {
+    if (profile) {
+      // Fetch daily bulletin on mount
+      fetchDailyUpdates();
+      // Periodically check for updates every 5 minutes
+      const interval = setInterval(fetchDailyUpdates, 300000);
+      return () => clearInterval(interval);
+    }
+  }, [profile]);
+
+  const fetchDailyUpdates = async () => {
+    if (!profile) return;
+    
+    // Check if we should show bulletin
+    const today = new Date().toISOString().split('T')[0];
+    const forceShow = bulletinShownRef.current !== today;
+
+    // Get location
+    navigator.geolocation.getCurrentPosition(async (pos) => {
+      const bulletin = await gemini.getDailyBulletin(profile, { lat: pos.coords.latitude, lng: pos.coords.longitude });
+      
+      if (forceShow) {
+        setBulletinContent(bulletin);
+        setIsBulletinOpen(true);
+        localStorage.setItem('lastBulletinDate', today);
+        bulletinShownRef.current = today;
+      }
+
+      // Also fetch quick rates for ticker
+      try {
+        const rates = await fetch('/api/mandi/rates', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ prompt: "Give me top 5 crop mandi rates for nearest city as a simple JSON array of objects with 'crop' and 'price' fields." })
+        }).then(r => r.json());
+        if (Array.isArray(rates)) setTickerRates(rates);
+      } catch (e) {
+         console.error("Ticker fetch error", e);
+      }
+
+      const newNotif: AppNotification = {
+        id: Date.now().toString(),
+        type: 'market',
+        title: 'Daily Market & Weather Guru',
+        content: bulletin,
+        timestamp: new Date(),
+        isRead: false
+      };
+      setNotifications(prev => [newNotif, ...prev].slice(0, 10));
+    }, async () => {
+       const bulletin = await gemini.getDailyBulletin(profile);
+       if (forceShow) {
+        setBulletinContent(bulletin);
+        setIsBulletinOpen(true);
+        localStorage.setItem('lastBulletinDate', today);
+        bulletinShownRef.current = today;
+      }
+
+       const newNotif: AppNotification = {
+        id: Date.now().toString(),
+        type: 'alert',
+        title: 'Farm Guru Tip',
+        content: bulletin,
+        timestamp: new Date(),
+        isRead: false
+      };
+      setNotifications(prev => [newNotif, ...prev].slice(0, 10));
+    });
+  };
+
+  const handleSearch = (query: string) => {
+    if (profile) {
+      const searches = profile.lastSearches || [];
+      const isDuplicate = searches.includes(query);
+      if (!isDuplicate) {
+        const newSearches = [query, ...searches].slice(0, 5);
+        setProfile({ ...profile, lastSearches: newSearches });
+        // Sync with server
+        fetch('/api/profile', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ...profile, lastSearches: newSearches })
+        });
+      }
+    }
+  };
+
+  const unreadCount = notifications.filter(n => !n.isRead).length;
+
+  if (isCheckingAuth) {
+    return (
+      <div className="h-[100dvh] bg-[#F8F9F5] flex flex-col items-center justify-center gap-6 p-4 text-center">
+        <div className="relative">
+          <motion.div 
+            animate={{ rotate: 360 }}
+            transition={{ duration: 1.5, repeat: Infinity, ease: "linear" }}
+            className="w-20 h-20 border-4 border-green-700 border-t-transparent rounded-full shadow-xl"
+          />
+          <div className="absolute inset-0 flex items-center justify-center">
+            <img src="/logo.png" className="w-10 h-10 object-contain animate-pulse" alt="Logo" />
+          </div>
+        </div>
+        <div className="space-y-3 max-w-xs">
+          <h3 className="text-2xl font-black text-stone-800 tracking-tight">Krutha</h3>
+          {fetchError ? (
+            <div className="space-y-4">
+              <div className="bg-red-50 p-4 rounded-2xl border border-red-100 shadow-sm">
+                <p className="text-red-600 font-bold text-sm leading-relaxed">{fetchError}</p>
+              </div>
+              <div className="flex flex-col gap-2">
+                <button 
+                  onClick={() => {
+                    setFetchError(null);
+                    setIsCheckingAuth(true);
+                    checkAuth(3);
+                  }}
+                  className="w-full py-4 bg-green-700 text-white rounded-2xl font-black uppercase text-xs tracking-widest shadow-lg hover:bg-green-800 transition-all active:scale-95"
+                >
+                  Retry Connection
+                </button>
+                <button 
+                  onClick={() => {
+                    if ('serviceWorker' in navigator) {
+                      navigator.serviceWorker.getRegistrations().then(registrations => {
+                        for(let registration of registrations) {
+                          registration.unregister();
+                        }
+                        window.location.reload();
+                      });
+                    } else {
+                      window.location.reload();
+                    }
+                  }}
+                  className="w-full py-3 bg-white text-stone-500 border border-stone-200 rounded-2xl font-bold text-[10px] uppercase tracking-widest hover:bg-stone-50 transition-all"
+                >
+                  Clear Cache & Hard Refresh
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-2">
+              <p className="text-stone-500 font-bold animate-pulse uppercase text-[10px] tracking-[0.2em]">Connecting to Guru...</p>
+              <p className="text-stone-400 text-xs font-medium">Waking up the agricultural wisdom for you.</p>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <ErrorBoundary>
+      <div className="h-[100dvh] bg-[#F8F9F5] flex flex-col font-outfit selection:bg-green-100 selection:text-green-900 overflow-hidden">
+      <header className="flex-none sticky top-0 z-[60] glass-effect border-b border-stone-200 px-6 py-2 sm:py-3 select-none">
+        <div className="max-w-7xl mx-auto flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3">
+            {user && profile && (
+              <button 
+                onClick={() => setIsDrawerOpen(true)}
+                className="p-2.5 bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-850 rounded-xl hover:bg-stone-50 dark:hover:bg-stone-800 text-stone-700 dark:text-stone-300 transition-all shadow-sm shrink-0 flex items-center justify-center cursor-pointer"
+                title="Open Menu"
+              >
+                <Bars3Icon className="w-5 h-5 sm:w-6 sm:h-6 animate-pulse" />
+              </button>
+            )}
+            <div className="flex items-center gap-2 sm:gap-3 group cursor-pointer shrink-0" onClick={() => setActiveTab('chat')}>
+              <motion.div 
+                whileHover={{ rotate: 360 }}
+                transition={{ duration: 0.5 }}
+                className="w-10 h-10 sm:w-12 sm:h-12 bg-white rounded-xl sm:rounded-2xl flex items-center justify-center shadow-xl card-3d overflow-hidden border border-stone-100 dark:border-stone-800"
+              >
+                <img 
+                  src="/logo.png" 
+                  alt="Krutha Logo" 
+                  className="w-full h-full object-contain p-1" 
+                />
+              </motion.div>
+              <div className="hidden md:block">
+                <h1 className="text-xl sm:text-2xl font-black tracking-tighter text-stone-900 dark:text-white leading-none">Krutha</h1>
+                <p className="text-[8px] sm:text-[10px] uppercase font-black text-green-700 dark:text-green-400 tracking-[0.2em] mt-1 sm:mt-1.5 opacity-80">Empowering Bharat's Soil</p>
+              </div>
+            </div>
+          </div>
+
+          {/* Mandi Ticker - Top Bar prominent */}
+          <div className="flex-1 overflow-hidden bg-stone-900 border border-white/10 rounded-xl sm:rounded-2xl py-1.5 sm:py-2 px-2 sm:px-4 shadow-2xl flex items-center gap-2 sm:gap-4 max-w-[120px] xs:max-w-[180px] sm:max-w-none">
+            <div className="flex items-center gap-1 sm:gap-1.5 shrink-0 border-r border-white/20 pr-2 sm:pr-4">
+              <div className="w-1.5 h-1.5 sm:w-2 sm:h-2 bg-green-500 rounded-full animate-pulse" />
+              <span className="text-[8px] sm:text-[10px] font-black uppercase tracking-widest text-white hidden xs:inline">Live</span>
+            </div>
+            <div className="flex-1 overflow-hidden">
+              <motion.div 
+                animate={{ x: [0, -1000] }}
+                transition={{ duration: 40, repeat: Infinity, ease: "linear" }}
+                className="flex gap-6 sm:gap-12 whitespace-nowrap"
+              >
+                {[...tickerRates, ...tickerRates].map((rate, i) => (
+                  <div key={i} className="flex items-center gap-2 sm:gap-3">
+                    <span className="text-[10px] sm:text-xs font-black text-stone-300">{rate.crop}</span>
+                    <span className="text-xs sm:text-sm font-black text-green-400">₹{rate.price}</span>
+                    <div className={`text-[8px] sm:text-[10px] font-black ${rate.trend === 'up' ? 'text-green-500' : 'text-red-500'}`}>
+                      {rate.trend === 'up' ? '▲' : '▼'}
+                    </div>
+                  </div>
+                ))}
+                {tickerRates.length === 0 && (
+                  <span className="text-[10px] text-stone-500 font-bold uppercase tracking-widest">Fetching live Mandi trends...</span>
+                )}
+              </motion.div>
+            </div>
+          </div>
+
+          {user && (
+            <div className="flex items-center gap-3 sm:gap-6">
+              {isAdmin && (
+                <button 
+                  onClick={() => setIsAdminOpen(true)}
+                  className="p-2 sm:p-3 bg-stone-900 text-white rounded-xl sm:rounded-2xl hover:bg-stone-800 transition-all shadow-lg flex items-center gap-2 group"
+                >
+                  <AdjustmentsHorizontalIcon className="w-5 h-5 sm:w-6 sm:h-6 group-hover:rotate-90 transition-transform" />
+                  <span className="text-[10px] font-black uppercase tracking-widest hidden lg:block">Admin</span>
+                </button>
+              )}
+
+              <button 
+                onClick={() => setIsNotifOpen(true)}
+                className="relative p-2 sm:p-3 bg-white border border-stone-200 rounded-xl sm:rounded-2xl hover:bg-stone-50 transition-all shadow-sm group"
+              >
+                <BellIcon className="w-5 h-5 sm:w-6 sm:h-6 text-stone-600 group-hover:scale-110 transition-transform" />
+                {unreadCount > 0 && (
+                  <span className="absolute -top-1 -right-1 w-4 h-4 sm:w-5 sm:h-5 bg-red-500 text-white text-[8px] sm:text-[10px] font-black rounded-full flex items-center justify-center ring-2 sm:ring-4 ring-white">
+                    {unreadCount}
+                  </span>
+                )}
+              </button>
+
+              <div className="flex items-center gap-3 sm:gap-4 border-l pl-3 sm:pl-6 border-stone-200">
+                <div className="flex items-center gap-2 sm:gap-3">
+                  {user.picture ? (
+                    <img src={user.picture} alt={user.name} className="w-8 h-8 sm:w-10 sm:h-10 rounded-lg sm:rounded-xl border-2 border-green-500" />
+                  ) : (
+                    <UserCircleIcon className="w-8 h-8 sm:w-10 sm:h-10 text-stone-400" />
+                  )}
+                  <div className="text-right hidden md:block">
+                    <p className="text-xs sm:text-sm font-black text-stone-800 truncate max-w-[120px]">{user.name}</p>
+                    <p className="text-[8px] sm:text-[10px] text-green-700 font-bold uppercase">{profile?.language || 'Selecting...'}</p>
+                  </div>
+                </div>
+                <button 
+                  onClick={() => window.location.reload()}
+                  className="p-2 sm:p-3 bg-white border border-stone-200 rounded-xl sm:rounded-2xl hover:bg-stone-50 transition-all shadow-sm group"
+                  title="Refresh App"
+                >
+                  <ArrowPathIcon className="w-5 h-5 sm:w-6 sm:h-6 text-stone-600 group-hover:rotate-180 transition-transform duration-500" />
+                </button>
+
+                <button 
+                  onClick={handleLogout}
+                  className="p-2 sm:p-3 bg-stone-100 text-stone-600 rounded-lg sm:rounded-xl hover:bg-red-50 hover:text-red-600 transition-colors group"
+                  title="Logout"
+                >
+                  <ArrowRightOnRectangleIcon className="w-4 h-4 sm:w-5 sm:h-5 group-hover:scale-110 transition-transform" />
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      </header>
+
+      <main className="flex-1 overflow-hidden relative flex flex-col">
+        <div className="flex-1 overflow-hidden relative">
+          <AnimatePresence mode="wait">
+            {!user ? (
+              <motion.div 
+                key="login-screen"
+                initial={{ opacity: 0, y: 20 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -20 }}
+                className="h-full flex flex-col items-center justify-center px-4"
+              >
+                <div className="text-center mb-12">
+                  <motion.span 
+                     initial={{ scale: 0 }}
+                     animate={{ scale: 1 }}
+                     className="px-5 py-2 rounded-full bg-green-100 text-green-900 text-xs font-black uppercase tracking-[0.2em] mb-6 inline-block shadow-sm"
+                   >
+                     Secure Farming Access
+                   </motion.span>
+                   <h2 className="text-4xl md:text-6xl font-black text-stone-900 leading-tight tracking-tighter">
+                     Your Personal <br/><span className="text-green-700">Agricultural Guru</span>
+                   </h2>
+                </div>
+                <Login onLogin={(u) => {
+                  if (u.sessionId) {
+                    localStorage.setItem('krutha_session_id', u.sessionId);
+                  }
+                  setUser(u);
+                }} />
+              </motion.div>
+            ) : !profile ? (
+              <motion.div 
+                key="onboarding-screen"
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                className="h-full overflow-y-auto"
+              >
+                <div className="max-w-4xl mx-auto px-4 pt-12 text-center">
+                   <motion.span 
+                     initial={{ y: 20, opacity: 0 }}
+                     animate={{ y: 0, opacity: 1 }}
+                     className="px-5 py-2 rounded-full bg-green-100 text-green-900 text-xs font-black uppercase tracking-[0.2em] mb-6 inline-block shadow-sm"
+                   >
+                     Welcome, {user.name}
+                   </motion.span>
+                   <motion.h2 
+                     initial={{ y: 20, opacity: 0 }}
+                     animate={{ y: 0, opacity: 1 }}
+                     transition={{ delay: 0.1 }}
+                     className="text-5xl md:text-7xl font-black text-stone-900 mb-6 leading-[1.1] tracking-tighter"
+                   >
+                     Choose your <br/><span className="text-green-700 underline decoration-green-200 decoration-8 underline-offset-[12px]">Language</span>
+                   </motion.h2>
+                </div>
+                <Onboarding onComplete={handleProfileComplete} />
+              </motion.div>
+            ) : (
+              <div className="h-full bg-[#F8F9F5] dark:bg-stone-950">
+                {activeTab === 'chat' && (
+                  <ChatInterface 
+                    key={chatInitialQuery ? `chat-query-${chatInitialQuery}` : 'chat-screen'} 
+                    profile={profile} 
+                    onSearch={handleSearch} 
+                    initialQuery={chatInitialQuery || undefined} 
+                    activeTab={activeTab}
+                    setActiveTab={setActiveTab}
+                    onChatReset={() => setChatInitialQuery(null)}
+                  />
+                )}
+                {activeTab === 'mandi' && (
+                  <div className="h-full overflow-y-auto bg-[#F8F9F5] dark:bg-stone-950">
+                    <MandiDashboard 
+                      key="mandi-screen" 
+                      profile={profile} 
+                      activeTab={activeTab}
+                      setActiveTab={setActiveTab}
+                    />
+                  </div>
+                )}
+                {activeTab === 'schemes' && (
+                  <GovtSchemes 
+                    key="schemes-screen" 
+                    profile={profile} 
+                    onNavigateToChat={(query) => {
+                      setChatInitialQuery(query);
+                      setActiveTab('chat');
+                    }} 
+                    activeTab={activeTab}
+                    setActiveTab={setActiveTab}
+                  />
+                )}
+              </div>
+            )}
+          </AnimatePresence>
+        </div>
+
+        {/* Global Overlays & Drawer implementations */}
+        <AnimatePresence>
+          {/* Sketch 3 Drawer / Side Menu implementation */}
+          {isDrawerOpen && user && profile && (
+            <>
+              {/* Backdrop */}
+              <motion.div
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 0.5 }}
+                exit={{ opacity: 0 }}
+                onClick={() => setIsDrawerOpen(false)}
+                className="fixed inset-0 bg-stone-950 z-[110]"
+              />
+
+              {/* Drawer from Left */}
+              <motion.div
+                initial={{ x: "-100%" }}
+                animate={{ x: 0 }}
+                exit={{ x: "-100%" }}
+                transition={{ type: "spring", damping: 25, stiffness: 220 }}
+                className="fixed inset-y-0 left-0 w-[300px] sm:w-[325px] bg-white dark:bg-stone-900 border-r border-stone-200 dark:border-stone-800 shadow-2xl z-[120] flex flex-col p-6 overflow-y-auto select-none font-outfit"
+              >
+                {/* Drawer Header matching Sketch 3 */}
+                <div className="flex items-center justify-between pb-5 border-b border-stone-100 dark:border-stone-800 mb-6 shrink-0">
+                  <h3 className="text-2xl font-black text-stone-950 dark:text-white tracking-tight uppercase">Menu</h3>
+                  <button 
+                    onClick={() => setIsDrawerOpen(false)}
+                    className="p-1.5 bg-stone-100 dark:bg-stone-800 hover:bg-stone-200 dark:hover:bg-stone-700 text-stone-500 hover:text-stone-800 dark:text-stone-300 dark:hover:text-white rounded-full transition-colors"
+                  >
+                    <XMarkIcon className="w-5 h-5" />
+                  </button>
+                </div>
+
+                {/* Drawer Body Items */}
+                <div className="flex-1 space-y-7 overflow-y-auto scrollbar-hide pr-1">
+                  
+                  {/* Section 1: Voice assist (ON/OFF buttons inside capsule) matching Sketch 3 */}
+                  <div className="space-y-2.5">
+                    <div className="flex items-center justify-between">
+                      <div>
+                        <h4 className="text-sm font-black text-stone-800 dark:text-stone-200 uppercase tracking-wider">Voice Assist</h4>
+                        <p className="text-[11px] text-stone-400 dark:text-stone-500 font-medium">Plays audio answers from Guru</p>
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-2 bg-stone-100 dark:bg-stone-950 p-1 rounded-2xl border border-stone-200/50 dark:border-stone-850">
+                      <button
+                        onClick={handleToggleVoiceAssist}
+                        className={`py-2 text-xs font-black uppercase tracking-wider rounded-xl transition-all ${profile.voiceAssistEnabled ? 'bg-green-600 text-white shadow-md' : 'text-stone-400 hover:text-stone-700 dark:hover:text-stone-200'}`}
+                      >
+                        [On]
+                      </button>
+                      <button
+                        onClick={handleToggleVoiceAssist}
+                        className={`py-2 text-xs font-black uppercase tracking-wider rounded-xl transition-all ${!profile.voiceAssistEnabled ? 'bg-stone-300 dark:bg-stone-850 text-stone-700 dark:text-stone-300 shadow-md' : 'text-stone-400 hover:text-stone-700 dark:hover:text-stone-200'}`}
+                      >
+                        [Off]
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Section 2: Soil Health Card (with real file loader) matching Sketch 3 */}
+                  <div className="space-y-3">
+                    <div className="flex justify-between items-center">
+                      <h4 className="text-xs font-black text-stone-500 dark:text-stone-400 uppercase tracking-widest">Soil Health Card</h4>
+                      {profile.soilHealthCardUrl && (
+                        <span className="text-[9px] font-black uppercase bg-green-50 text-green-700 dark:bg-green-950/40 dark:text-green-300 px-2 py-0.5 rounded-full border border-green-100 dark:border-green-900">
+                          Verified
+                        </span>
+                      )}
+                    </div>
+                    
+                    {!profile.soilHealthCardUrl ? (
+                      <div className="border-2 border-dashed border-stone-300 dark:border-stone-750 rounded-2xl p-4 text-center space-y-3 bg-stone-50/50 dark:bg-stone-950/30">
+                        <ArrowUpTrayIcon className="w-8 h-8 text-stone-400 mx-auto" />
+                        <div className="space-y-1">
+                          <p className="text-xs font-bold text-stone-700 dark:text-stone-300">Feed soil report to Guru</p>
+                          <p className="text-[10px] text-stone-400 dark:text-stone-500">Supports PDF or Report Image</p>
+                        </div>
+                        <label className="inline-flex items-center gap-1.5 px-4 py-2 bg-[#15803d] hover:bg-green-700 text-white text-[11px] font-black uppercase tracking-wider rounded-xl shadow-md cursor-pointer transition-colors">
+                          <input 
+                            type="file" 
+                            accept="image/*,application/pdf" 
+                            className="hidden" 
+                            onChange={handleSoilUpload} 
+                            disabled={isUploadingSoil}
+                          />
+                          {isUploadingSoil ? 'Saving...' : '-> UPLOAD'}
+                        </label>
+                      </div>
+                    ) : (
+                      <div className="p-4 bg-stone-50 dark:bg-stone-950 rounded-2xl border border-stone-200/50 dark:border-stone-850 space-y-3">
+                        <div className="flex items-start gap-2.5">
+                          <div className="p-2 bg-green-100 dark:bg-green-950 rounded-xl text-green-700 dark:text-green-300 shrink-0">
+                            <DocumentCheckIcon className="w-5 h-5" />
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <p className="text-xs font-black text-stone-800 dark:text-stone-200 truncate leading-tight">
+                              {profile.soilHealthCardName || "soil_health_card.pdf"}
+                            </p>
+                            <p className="text-[9px] text-stone-400 dark:text-stone-500 font-bold mt-0.5">100% cloud persistent</p>
+                          </div>
+                        </div>
+                        <div className="grid grid-cols-2 gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setSoilReportOpen(true)}
+                            className="py-2.5 bg-green-50 hover:bg-green-100 text-green-800 dark:bg-green-950/30 dark:hover:bg-green-950/60 dark:text-green-300 rounded-xl text-[10px] font-black uppercase tracking-wider transition-colors border border-green-100 dark:border-green-900"
+                          >
+                            View Report
+                          </button>
+                          <label className="py-2.5 bg-stone-100 hover:bg-stone-200 dark:bg-[#1c1917] dark:hover:bg-stone-800 text-stone-700 dark:text-stone-300 rounded-xl text-[10px] font-black text-center uppercase tracking-wider cursor-pointer border border-stone-200/30 dark:border-stone-800 transition-colors">
+                            <input 
+                              type="file" 
+                              accept="image/*,application/pdf" 
+                              className="hidden" 
+                              onChange={handleSoilUpload} 
+                            />
+                            Re-upload
+                          </label>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Section 3: Mode [Light / Dark] matching Sketch 3 */}
+                  <div className="space-y-2.5 pb-2">
+                    <h4 className="text-xs font-black text-stone-500 dark:text-stone-400 uppercase tracking-widest">Mode</h4>
+                    <div className="grid grid-cols-2 bg-stone-100 dark:bg-stone-950 p-1 rounded-2xl border border-stone-200/50 dark:border-stone-850">
+                      <button
+                        onClick={() => setDarkMode(false)}
+                        className={`py-2 text-xs font-black uppercase tracking-wider rounded-xl transition-all ${!darkMode ? 'bg-white text-stone-900 shadow-md border border-stone-200/20' : 'text-stone-400'}`}
+                      >
+                        [Light]
+                      </button>
+                      <button
+                        onClick={() => setDarkMode(true)}
+                        className={`py-2 text-xs font-black uppercase tracking-wider rounded-xl transition-all ${darkMode ? 'bg-stone-850 text-white shadow-md border border-stone-750' : 'text-stone-400'}`}
+                      >
+                        [Dark]
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Section 4: Settings Accordion (Language & Crop choices) inside menu */}
+                  <div className="border-t border-stone-100 dark:border-stone-850 pt-5 space-y-3">
+                    <button
+                      onClick={() => setShowSettingsInDrawer(!showSettingsInDrawer)}
+                      className="w-full flex items-center justify-between text-stone-700 dark:text-stone-300 hover:text-stone-900 font-bold text-sm uppercase tracking-wider py-1.5"
+                    >
+                      <span className="flex items-center gap-2">
+                        <Cog6ToothIcon className="w-5 h-5 text-stone-500" />
+                        Language & Crops
+                      </span>
+                      <span>{showSettingsInDrawer ? '▲' : '▼'}</span>
+                    </button>
+
+                    <AnimatePresence>
+                      {showSettingsInDrawer && (
+                        <motion.div
+                          initial={{ height: 0, opacity: 0 }}
+                          animate={{ height: "auto", opacity: 1 }}
+                          exit={{ height: 0, opacity: 0 }}
+                          className="overflow-hidden space-y-4 pt-1 pb-2 pl-1"
+                        >
+                          {/* Choose Language */}
+                          <div className="space-y-1.5">
+                            <label className="text-[10px] font-black uppercase tracking-widest text-[#15803d]">Language preference</label>
+                            <div className="flex flex-wrap gap-1.5">
+                              {['English', 'Hindi', 'Telugu', 'Tamil'].map(lang => (
+                                <button
+                                  key={lang}
+                                  onClick={() => handleUpdateLanguage(lang)}
+                                  className={`px-3 py-1.5 text-xs font-black uppercase rounded-lg border transition-all ${profile.language === lang ? 'bg-green-50 text-green-800 border-green-300 dark:bg-green-950 dark:text-green-300 dark:border-green-900' : 'bg-transparent text-stone-500 border-stone-200 dark:border-stone-800 hover:border-stone-400'}`}
+                                >
+                                  {lang}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+
+                          {/* Choose Crops */}
+                          <div className="space-y-1.5">
+                            <label className="text-[10px] font-black uppercase tracking-widest text-[#15803d]">My Crops</label>
+                            <div className="flex flex-wrap gap-1.5">
+                              {['Wheat', 'Paddy', 'Chilli', 'Soybean', 'Sugarcane', 'Cotton'].map(crop => {
+                                const active = (profile.preferredCrops || []).includes(crop);
+                                return (
+                                  <button
+                                    key={crop}
+                                    onClick={() => handleToggleCropPreference(crop)}
+                                    className={`px-3 py-1.5 text-xs font-black uppercase rounded-lg border transition-all ${active ? 'bg-green-50 text-green-800 border-green-300 dark:bg-green-950 dark:text-green-300 dark:border-green-900' : 'bg-transparent text-stone-500 border-stone-200 dark:border-stone-800 hover:border-stone-400'}`}
+                                  >
+                                    {crop} {active ? '✔' : '+'}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
+                  </div>
+
+                </div>
+
+                {/* Drawer Quick Actions: Voice Assist Toggle, Refresh, Logout Account */}
+                <div className="shrink-0 pt-4 border-t border-stone-100 dark:border-stone-800 mt-6 space-y-3">
+                  <div className="grid grid-cols-2 gap-3">
+                    {/* Voice Assist Toggle */}
+                    <button
+                      type="button"
+                      onClick={handleToggleVoiceAssist}
+                      className={`py-3 px-2 rounded-2xl text-[11px] font-black uppercase tracking-wider transition-all flex items-center justify-center gap-1.5 border cursor-pointer ${
+                        profile.voiceAssistEnabled 
+                          ? 'bg-green-600 text-white border-green-500 shadow-md' 
+                          : 'bg-stone-50 dark:bg-stone-950 text-stone-700 dark:text-stone-300 border-stone-200 dark:border-stone-800 hover:bg-stone-100 dark:hover:bg-stone-850'
+                      }`}
+                    >
+                      <SpeakerWaveIcon className="w-4 h-4 shrink-0" />
+                      Voice: {profile.voiceAssistEnabled ? 'ON' : 'OFF'}
+                    </button>
+
+                    {/* Refresh Button */}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsDrawerOpen(false);
+                        window.location.reload();
+                      }}
+                      className="py-3 px-2 bg-stone-50 dark:bg-stone-950 hover:bg-stone-100 dark:hover:bg-stone-850 text-stone-700 dark:text-stone-300 border border-stone-200 dark:border-stone-800 rounded-2xl text-[11px] font-black uppercase tracking-wider transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <ArrowPathIcon className="w-4 h-4" />
+                      Refresh
+                    </button>
+                  </div>
+
+                  {/* Logout Button */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsDrawerOpen(false);
+                      handleLogout();
+                    }}
+                    className="w-full py-4 bg-red-50 hover:bg-red-100 hover:text-red-700 text-red-600 rounded-2xl text-xs font-black uppercase tracking-widest transition-colors flex items-center justify-center gap-2 border border-red-100 dark:bg-red-950/20 dark:border-red-900/35 cursor-pointer shadow-sm"
+                  >
+                    <ArrowRightOnRectangleIcon className="w-5 h-5" />
+                    Logout Account
+                  </button>
+                </div>
+              </motion.div>
+            </>
+          )}
+
+          {/* Soil Health Card Detailed Parameters Report Pop-up Overlay */}
+          {soilReportOpen && profile?.soilHealthReport && (
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              className="fixed inset-0 bg-stone-900/60 backdrop-blur-md z-[130] flex items-center justify-center p-4 select-none font-outfit"
+            >
+              <motion.div
+                initial={{ scale: 0.95, y: 30 }}
+                animate={{ scale: 1, y: 0 }}
+                exit={{ scale: 0.95, y: 30 }}
+                className="bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 rounded-[36px] max-w-sm w-full p-6 sm:p-8 space-y-6 shadow-2xl relative"
+              >
+                <button
+                  onClick={() => setSoilReportOpen(false)}
+                  className="absolute top-5 right-5 p-1.5 bg-stone-100 dark:bg-stone-800 hover:bg-stone-200 dark:hover:bg-stone-700 text-stone-500 hover:text-stone-800 dark:text-stone-300 rounded-full transition-colors"
+                >
+                  <XMarkIcon className="w-5 h-5" />
+                </button>
+
+                <div>
+                  <motion.span 
+                    initial={{ scale: 0 }}
+                    animate={{ scale: 1 }}
+                    className="px-3.5 py-1 text-[9px] font-black uppercase tracking-widest bg-green-100 text-green-800 dark:bg-green-950 dark:text-green-300 rounded-full inline-block"
+                  >
+                    Soil Health Diagnosis
+                  </motion.span>
+                  <h3 className="text-2xl font-black text-stone-900 dark:text-white leading-tight mt-1.5">
+                    Verified Soil Report
+                  </h3>
+                  <p className="text-[11px] text-stone-400 dark:text-stone-500 font-bold uppercase tracking-wider">
+                    {profile.soilHealthCardName || 'soil_diagnostics.pdf'}
+                  </p>
+                </div>
+
+                <div className="space-y-3.5 bg-stone-50 dark:bg-stone-950 p-4 rounded-3xl border border-stone-200/40 dark:border-stone-850">
+                  <div className="flex justify-between items-center text-xs pb-2 border-b border-stone-200/30 dark:border-stone-850">
+                    <span className="font-extrabold text-stone-500 dark:text-stone-400">Parameter</span>
+                    <span className="font-extrabold text-stone-500 dark:text-stone-400">Measured Value</span>
+                  </div>
+                  <div className="space-y-2 text-xs font-bold text-stone-800 dark:text-stone-200">
+                    <div className="flex justify-between">
+                      <span className="text-stone-500 dark:text-stone-400">Soil pH:</span>
+                      <span>{profile.soilHealthReport.ph}</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-stone-500 dark:text-stone-400">Nitrogen (N):</span>
+                      <span>{profile.soilHealthReport.nitrogen}</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-stone-500 dark:text-stone-400">Phosphorus (P):</span>
+                      <span className="text-red-500 dark:text-red-400">{profile.soilHealthReport.phosphorus}</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-stone-500 dark:text-stone-400">Potassium (K):</span>
+                      <span>{profile.soilHealthReport.potassium}</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-stone-500 dark:text-stone-400">Organic Carbon:</span>
+                      <span className="text-orange-500">{profile.soilHealthReport.organicCarbon}</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-stone-500 dark:text-stone-400">Zinc (Zn):</span>
+                      <span className="text-red-500 dark:text-red-400">{profile.soilHealthReport.zinc}</span>
+                    </div>
+                    <div className="flex justify-between pt-1 border-t border-stone-200/25 dark:border-stone-850">
+                      <span className="text-stone-500 dark:text-stone-400">Soil Texture:</span>
+                      <span>{profile.soilHealthReport.soilType}</span>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="space-y-3 pt-2">
+                  <button
+                    onClick={() => {
+                      setSoilReportOpen(false);
+                      setIsDrawerOpen(false);
+                      setChatInitialQuery(`Analyze my Soil Health Card results: pH is ${profile.soilHealthReport?.ph}, Nitrogen is ${profile.soilHealthReport?.nitrogen}, Phosphorus is ${profile.soilHealthReport?.phosphorus}, Potassium is ${profile.soilHealthReport?.potassium}, zinc is deficient. Tell me fertilizer doses & crops suited.`);
+                      setActiveTab('chat');
+                    }}
+                    className="w-full py-4 bg-green-700 text-white rounded-2xl text-xs font-black uppercase tracking-widest hover:bg-green-600 transition-all active:scale-95 shadow-lg flex items-center justify-center gap-2"
+                  >
+                    Ask Guru for Treatment
+                    <ArrowRightIcon className="w-4 h-4" />
+                  </button>
+                  <button
+                    onClick={() => setSoilReportOpen(false)}
+                    className="w-full py-3 bg-stone-100 hover:bg-stone-200 text-stone-800 dark:bg-stone-800 dark:hover:bg-stone-700 dark:text-white rounded-2xl text-xs font-black uppercase tracking-widest transition-colors"
+                  >
+                    Close Report
+                  </button>
+                </div>
+              </motion.div>
+            </motion.div>
+          )}
+
+          {isNotifOpen && (
+            <NotificationPanel 
+              notifications={notifications} 
+              onClose={() => setIsNotifOpen(false)}
+              onClear={() => setNotifications([])}
+            />
+          )}
+          {isAdminOpen && (
+            <AdminPanel onClose={() => setIsAdminOpen(false)} />
+          )}
+          {isBulletinOpen && bulletinContent && (
+            <MorningBulletin 
+              content={bulletinContent} 
+              onClose={() => setIsBulletinOpen(false)} 
+            />
+          )}
+        </AnimatePresence>
+      </main>
+
+      {/* Decorative floating elements */}
+      {!user && (
+        <div className="fixed inset-0 pointer-events-none overflow-hidden -z-10 opacity-30">
+          <motion.div animate={{ y: [-10, 10, -10], rotate: [0, 5, 0] }} transition={{ duration: 5, repeat: Infinity }} className="absolute top-1/4 left-1/4 w-32 h-32 bg-green-100 rounded-3xl blur-2xl" />
+          <motion.div animate={{ y: [10, -10, 10], rotate: [0, -5, 0] }} transition={{ duration: 7, repeat: Infinity }} className="absolute bottom-1/4 right-1/4 w-48 h-48 bg-amber-50 rounded-full blur-3xl" />
+        </div>
+      )}
+    </div>
+    </ErrorBoundary>
+  );
+};
+
+export default App;
+

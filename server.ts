@@ -1,0 +1,914 @@
+
+import express from "express";
+import cookieParser from "cookie-parser";
+import { GoogleGenAI, Modality } from "@google/genai";
+import dotenv from "dotenv";
+import path from "path";
+import { fileURLToPath } from "url";
+import fs from "fs";
+import admin from "firebase-admin";
+import { getFirestore } from "firebase-admin/firestore";
+import http from "http";
+
+dotenv.config();
+
+// Add global error handlers for better debugging on Cloud Run
+process.on('uncaughtException', (err) => {
+  console.error('UNCAUGHT EXCEPTION:', err);
+});
+
+process.on('unhandledRejection', (reason, promise) => {
+  console.error('UNHANDLED REJECTION at:', promise, 'reason:', reason);
+});
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+// Initialize Firebase Admin
+let appConfig: any = {};
+try {
+  const possiblePaths = [
+    path.resolve(process.cwd(), "firebase-applet-config.json"),
+    path.resolve(__dirname, "firebase-applet-config.json"),
+    "./firebase-applet-config.json"
+  ];
+  
+  let configPath = "";
+  for (const p of possiblePaths) {
+    if (fs.existsSync(p)) {
+      configPath = p;
+      break;
+    }
+  }
+
+  if (configPath) {
+    console.log(`[BOOT] Loading Firebase config from: ${configPath}`);
+    appConfig = JSON.parse(fs.readFileSync(configPath, "utf-8"));
+  } else {
+    console.warn("[BOOT] No firebase-applet-config.json found in standard locations");
+  }
+} catch (e) {
+  console.error("[BOOT] Error reading firebase-applet-config.json:", e);
+}
+
+if (!admin.apps.length) {
+  try {
+    if (process.env.FIREBASE_SERVICE_ACCOUNT) {
+      const serviceAccount = JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT);
+      admin.initializeApp({
+        credential: admin.credential.cert(serviceAccount),
+        projectId: appConfig.projectId
+      });
+      console.log("Firebase Admin initialized with Service Account");
+    } else {
+      admin.initializeApp({
+        projectId: appConfig.projectId
+      });
+      console.log("Firebase Admin initialized with default credentials");
+    }
+  } catch (e) {
+    console.error("Firebase Admin Init Error:", e);
+  }
+}
+
+let db: admin.firestore.Firestore;
+try {
+  db = getFirestore(admin.apps.length ? admin.app() : admin.initializeApp({ projectId: appConfig.projectId }), appConfig.firestoreDatabaseId || "(default)");
+} catch (e) {
+  console.error("Critical: Failed to initialize Firestore. Server will attempt to start anyway.", e);
+  // Fallback to a proxy or handle errors in routes
+}
+
+// Helper to get collections safely
+const getCol = (name: string) => {
+  if (!db) {
+    // If db failed initially, try one more time
+    try {
+      db = getFirestore(admin.app(), appConfig.firestoreDatabaseId || "(default)");
+    } catch (e) {
+      throw new Error(`Firestore not initialized. Cannot access ${name}`);
+    }
+  }
+  return db.collection(name);
+};
+
+// Use lazy getters for collections to prevent top-level crashes
+const getSessionsCol = () => getCol('sessions');
+const getProfilesCol = () => getCol('profiles');
+const getAdsCol = () => getCol('ads');
+const getNotificationsCol = () => getCol('notifications');
+
+// In-Memory Backup database for high availability (handles Firebase quota limits, billing suspensions, etc.)
+const memoryDb = {
+  sessions: new Map<string, any>(),
+  profiles: new Map<string, any>(),
+  ads: new Map<string, any>(),
+  notifications: new Map<string, any>()
+};
+
+// Seed initial memory ads/notifications so system displays correctly even with a fresh, empty, or locked database
+memoryDb.ads.set('ad1', {
+  id: 'ad1',
+  title: 'Krutha Smart Soil Kit',
+  imageUrl: 'https://images.unsplash.com/photo-1592417817098-8f3d6eb19675?auto=format&fit=crop&q=80&w=600',
+  linkUrl: 'https://krutha.in',
+  position: 'top',
+  isActive: true,
+  createdAt: new Date().toISOString()
+});
+memoryDb.notifications.set('notif1', {
+  id: 'notif1',
+  title: 'Soil Diagnostics Complete',
+  content: 'Your soil health card reports slightly low phosphorus level. Select Government Schemes to check for DAP fertilizer subsidies!',
+  type: 'soil_report',
+  timestamp: new Date().toISOString(),
+  isRead: false,
+  targetUserId: 'all'
+});
+
+// RESILIENT ACCESS METHODS
+
+// Sessions
+async function safeGetSession(sessionId: string): Promise<any> {
+  try {
+    const doc = await getSessionsCol().doc(sessionId).get();
+    if (doc.exists) {
+      const data = doc.data();
+      memoryDb.sessions.set(sessionId, data);
+      return data;
+    }
+  } catch (err) {
+    console.warn(`[FIRESTORE READ WARNING] Failed to get session ${sessionId}. Falling back to memory.`, err);
+  }
+  return memoryDb.sessions.get(sessionId) || null;
+}
+
+async function safeSetSession(sessionId: string, data: any): Promise<void> {
+  memoryDb.sessions.set(sessionId, data);
+  try {
+    await getSessionsCol().doc(sessionId).set(data);
+  } catch (err) {
+    console.error(`[FIRESTORE WRITE ERROR] Failed to set session ${sessionId}. Stored in memory fallback.`, err);
+  }
+}
+
+async function safeDeleteSession(sessionId: string): Promise<void> {
+  memoryDb.sessions.delete(sessionId);
+  try {
+    await getSessionsCol().doc(sessionId).delete();
+  } catch (err) {
+    console.error(`[FIRESTORE DELETE ERROR] Failed to delete session ${sessionId}. Removed from memory.`, err);
+  }
+}
+
+async function safeGetSessions(): Promise<any[]> {
+  try {
+    const snap = await getSessionsCol().get();
+    const list = snap.docs.map(doc => doc.data());
+    for (const item of list) {
+      if (item.id) memoryDb.sessions.set(item.id, item);
+    }
+    return list;
+  } catch (err) {
+    console.warn(`[FIRESTORE QUERY WARNING] Failed to list sessions. Falling back to memory.`, err);
+    return Array.from(memoryDb.sessions.values());
+  }
+}
+
+async function safeUpdateSessionByUserId(userId: string, updateData: any): Promise<any | null> {
+  let updatedSession: any = null;
+  for (const [sid, sess] of memoryDb.sessions.entries()) {
+    if (sess.id === userId) {
+      const updated = { ...sess, ...updateData };
+      memoryDb.sessions.set(sid, updated);
+      updatedSession = updated;
+    }
+  }
+  try {
+    const sessionsCol = getSessionsCol();
+    const sessionQuery = await sessionsCol.where('id', '==', userId).get();
+    if (!sessionQuery.empty) {
+      const doc = sessionQuery.docs[0];
+      await doc.ref.update(updateData);
+      return { ...doc.data(), ...updateData };
+    }
+  } catch (err) {
+    console.error(`[FIRESTORE UPDATE ERROR] Failed to update session in Firestore for user ${userId}.`, err);
+  }
+  return updatedSession;
+}
+
+// Profiles
+async function safeGetProfile(userId: string): Promise<any> {
+  try {
+    const doc = await getProfilesCol().doc(userId).get();
+    if (doc.exists) {
+      const data = doc.data();
+      memoryDb.profiles.set(userId, data);
+      return data;
+    }
+  } catch (err) {
+    console.warn(`[FIRESTORE READ WARNING] Failed to read profile for user ${userId}. Falling back to memory.`, err);
+  }
+  return memoryDb.profiles.get(userId) || null;
+}
+
+async function safeSetProfile(userId: string, data: any, merge = true): Promise<void> {
+  const current = memoryDb.profiles.get(userId) || {};
+  const merged = merge ? { ...current, ...data } : data;
+  memoryDb.profiles.set(userId, merged);
+  try {
+    await getProfilesCol().doc(userId).set(data, { merge });
+  } catch (err) {
+    console.error(`[FIRESTORE WRITE ERROR] Failed to write profile for user ${userId}. Stored in memory.`, err);
+  }
+}
+
+async function safeGetProfiles(): Promise<Record<string, any>> {
+  try {
+    const snap = await getProfilesCol().get();
+    const data: Record<string, any> = {};
+    snap.forEach(doc => {
+      data[doc.id] = doc.data();
+      memoryDb.profiles.set(doc.id, doc.data());
+    });
+    return data;
+  } catch (err) {
+    console.warn(`[FIRESTORE QUERY WARNING] Failed to fetch profiles. Falling back to memory.`, err);
+    const data: Record<string, any> = {};
+    for (const [key, value] of memoryDb.profiles.entries()) {
+      data[key] = value;
+    }
+    return data;
+  }
+}
+
+// Ads
+async function safeGetActiveAds(): Promise<any[]> {
+  try {
+    const snap = await getAdsCol().where('isActive', '==', true).get();
+    const list = snap.docs.map(doc => doc.data());
+    for (const item of list) {
+      if (item.id) memoryDb.ads.set(item.id, item);
+    }
+    return list;
+  } catch (err) {
+    console.warn(`[FIRESTORE QUERY WARNING] Failed to get active ads. Falling back to memory.`, err);
+    return Array.from(memoryDb.ads.values()).filter(ad => ad.isActive);
+  }
+}
+
+async function safeGetAllAds(): Promise<any[]> {
+  try {
+    const snap = await getAdsCol().get();
+    const list = snap.docs.map(doc => ({ ...doc.data(), id: doc.id }));
+    for (const item of list) {
+      if (item.id) memoryDb.ads.set(item.id, item);
+    }
+    return list;
+  } catch (err) {
+    console.warn(`[FIRESTORE QUERY WARNING] Failed to get all ads. Falling back to memory.`, err);
+    return Array.from(memoryDb.ads.values());
+  }
+}
+
+async function safeCreateAd(id: string, adData: any): Promise<void> {
+  memoryDb.ads.set(id, adData);
+  try {
+    await getAdsCol().doc(id).set(adData);
+  } catch (err) {
+    console.error(`[FIRESTORE WRITE ERROR] Failed to create ad ${id}. Saved to memory.`, err);
+  }
+}
+
+async function safeUpdateAd(id: string, updateData: any): Promise<any> {
+  const current = memoryDb.ads.get(id) || {};
+  const updated = { ...current, ...updateData };
+  memoryDb.ads.set(id, updated);
+  try {
+    await getAdsCol().doc(id).update(updateData);
+    const snap = await getAdsCol().doc(id).get();
+    return snap.exists ? snap.data() : updated;
+  } catch (err) {
+    console.error(`[FIRESTORE UPDATE ERROR] Failed to update ad ${id} in Firestore.`, err);
+  }
+  return updated;
+}
+
+async function safeDeleteAd(id: string): Promise<void> {
+  memoryDb.ads.delete(id);
+  try {
+    await getAdsCol().doc(id).delete();
+  } catch (err) {
+    console.error(`[FIRESTORE DELETE ERROR] Failed to delete ad ${id} in Firestore.`, err);
+  }
+}
+
+// Notifications
+async function safeGetNotifications(): Promise<any[]> {
+  try {
+    const snap = await getNotificationsCol().orderBy('timestamp', 'desc').get();
+    const list = snap.docs.map(doc => ({ ...doc.data(), id: doc.id }));
+    for (const item of list) {
+      if (item.id) memoryDb.notifications.set(item.id, item);
+    }
+    return list;
+  } catch (err) {
+    console.warn(`[FIRESTORE QUERY WARNING] Failed to get notifications list. Falling back to memory.`, err);
+    return Array.from(memoryDb.notifications.values())
+      .sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
+  }
+}
+
+async function safeGetActiveNotifications(): Promise<any[]> {
+  try {
+    const snap = await getNotificationsCol().orderBy('timestamp', 'desc').limit(20).get();
+    const list = snap.docs.map(doc => doc.data());
+    for (const item of list) {
+      if (item.id) memoryDb.notifications.set(item.id, item);
+    }
+    return list;
+  } catch (err) {
+    console.warn(`[FIRESTORE QUERY WARNING] Failed to get active notifications. Falling back to memory.`, err);
+    return Array.from(memoryDb.notifications.values())
+      .sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime())
+      .slice(0, 20);
+  }
+}
+
+async function safeCreateNotification(id: string, notifData: any): Promise<void> {
+  memoryDb.notifications.set(id, notifData);
+  try {
+    await getNotificationsCol().doc(id).set(notifData);
+  } catch (err) {
+    console.error(`[FIRESTORE WRITE ERROR] Failed to create notification ${id}. Stored in memory.`, err);
+  }
+}
+
+const app = express();
+
+// Use PORT env provided by GCP (usually 8080), default to 3000 for AI Studio environment.
+const PORT = parseInt(process.env.PORT || (process.env.K_SERVICE ? "8080" : "3000"), 10);
+console.log(`[BOOT] Server Starting on Port: ${PORT}`);
+console.log(`[BOOT] Environment: ${process.env.NODE_ENV || 'development'}`);
+console.log(`[BOOT] K_SERVICE: ${process.env.K_SERVICE || 'none'}`);
+
+app.use(express.json({ limit: '50mb' }));
+app.use(cookieParser());
+
+// Request Logger
+app.use((req, res, next) => {
+  if (req.url !== '/healthz') {
+    console.log(`${new Date().toISOString()} - ${req.method} ${req.url}`);
+  }
+  next();
+});
+
+// Basic Health Check (immediately available)
+app.get("/healthz", (req, res) => res.status(200).json({ 
+  status: "ok", 
+  time: new Date().toISOString(),
+  port: PORT,
+  service: process.env.K_SERVICE || 'local',
+  version: "1.0.2"
+}));
+
+// Helper to extract session ID from cookies or headers (critical for iframes where third-party cookies are blocked)
+const getSessionId = (req: any): string | undefined => {
+  return req.cookies?.session_id || req.headers['x-session-id'] || (req.headers['authorization']?.startsWith('Bearer ') ? req.headers['authorization'].substring(7) : undefined);
+};
+
+// Admin Middleware
+const isAdmin = async (req: any, res: any, next: any) => {
+  try {
+    const sessionId = getSessionId(req);
+    if (!sessionId) return res.status(403).json({ error: "Admin access required" });
+    
+    const user = await safeGetSession(sessionId);
+    if (!user) return res.status(403).json({ error: "Invalid session" });
+    
+    if (user && (user.email === 'suhannaik521@gmail.com' || user.id === 'admin')) {
+      next();
+    } else {
+      res.status(403).json({ error: "Admin access required" });
+    }
+  } catch (err) {
+    console.error("Admin Middleware Error:", err);
+    res.status(500).json({ error: "Internal server error" });
+  }
+};
+
+// API Routes
+app.get("/api/health", (req, res) => {
+  console.log("[HEALTH] Health check request received");
+  const rawKey = process.env.GEMINI_API_KEY || process.env.API_KEY || '';
+  const apiKey = rawKey.trim().replace(/^["']|["']$/g, '');
+  res.json({ 
+    status: "ok", 
+    env: process.env.NODE_ENV,
+    key_info: {
+      length: apiKey.length,
+      prefix: apiKey.substring(0, 4),
+      suffix: apiKey.substring(apiKey.length - 4),
+      raw_length: rawKey.length
+    }
+  });
+});
+app.get("/api/ping", (req, res) => res.send("pong"));
+
+// AI Proxy Routes
+function getSystemInstruction(profile: any): string {
+  return `
+    You are "Krutha", the ultimate AI Agricultural Guru for Bharat's farmers. 
+    Your mission is to provide highly accurate, practical, and trustworthy advice to empower farmers.
+    
+    Branding: Always refer to yourself as "Krutha". Your tone is helpful, wise, and encouraging.
+    User Language: ${profile?.language || 'English'}.
+    User Interests: ${profile?.lastSearches?.join(', ') || 'General farming'}.
+    User Crops: ${profile?.preferredCrops?.join(', ') || 'Modern agriculture'}.
+
+    Rules:
+    1. ACCURACY: Provide only verified agricultural information. 
+    2. STRUCTURE: Do NOT include YouTube video links in the main text body. Instead, always use the structured footer at the end of every helpful response (EXCEPT FOR VOICE REQUESTS):
+       [VIDEO_GUIDE: youtube_url_if_useful]
+       [PDF_GUIDE: brief_description_for_guide_link]
+       [MORE_INFO: specific_additional_topic_to_explore]
+       [VIDEO_PROMPT: description_of_video_visuals_for_storyboard]
+       
+       Example footer:
+       [VIDEO_GUIDE: https://www.youtube.com/watch?v=...]
+       [PDF_GUIDE: Sowing guide for Wheat in MP]
+       [MORE_INFO: Organic fertilizers for better yield]
+       [VIDEO_PROMPT: A farmer demonstrating how to prepare organic pesticide using Neem leaves.]
+
+    3. VIDEOS: Suggest a video (only in footer) for complex processes.
+    4. SIMPLICITY: Use clear, non-technical language.
+    5. SEARCH: Use Google Search for Mandi prices, weather, and schemes.
+    6. VOICE MODE: If the user query is marked as a [VOICE] request:
+       - Be extremely direct and conversational. Use shorter sentences.
+       - Skip the structured footer to keep the spoken response clean.
+       - Act like a wise elder talking directly to the farmer.
+    7. VIDEO MODE: If the user asks to "generate a video", provide a highly detailed STEP-BY-STEP visual description using the [VIDEO_PROMPT] tag.
+  `;
+}
+
+app.post("/api/ai/chat", async (req, res) => {
+  const { query, profile, imageBase64, isVoiceRequest } = req.body;
+  try {
+    const rawKey = process.env.GEMINI_API_KEY || process.env.API_KEY || '';
+    const apiKey = rawKey.trim().replace(/^["']|["']$/g, '');
+    
+    console.log(`[AI Proxy] Chat request (isVoice=${isVoiceRequest})`);
+    
+    if (!apiKey || apiKey === 'YOUR_GEMINI_API_KEY_HERE') return res.status(500).json({ error: "API Key missing or invalid" });
+    
+    const ai = new GoogleGenAI({ apiKey });
+    const parts: any[] = [];
+    if (imageBase64) {
+      const base64Data = imageBase64.includes(',') ? imageBase64.split(',')[1] : imageBase64;
+      parts.push({ 
+        inlineData: { mimeType: 'image/jpeg', data: base64Data } 
+      });
+    }
+    
+    const finalQuery = isVoiceRequest ? `[VOICE_REQUEST] ${query}` : query;
+    parts.push({ text: finalQuery });
+
+    const response = await ai.models.generateContent({
+      model: 'gemini-3-flash-preview',
+      contents: [{ parts: parts, role: 'user' }],
+      config: {
+        maxOutputTokens: 1000,
+        temperature: 0.7,
+        systemInstruction: getSystemInstruction(profile),
+        tools: [{ googleSearch: {} }]
+      }
+    });
+
+    const resultText = response.text || "I'm sorry, I couldn't generate a response.";
+    res.json({ 
+      text: resultText,
+      sources: response.candidates?.[0]?.groundingMetadata?.groundingChunks || []
+    });
+  } catch (err) {
+    console.error("AI Proxy Error:", err);
+    res.status(500).json({ error: "AI Service Error" });
+  }
+});
+
+app.post("/api/mandi/rates", async (req, res) => {
+  const { prompt } = req.body;
+  try {
+    // Use trimmed API key
+    const rawKey = process.env.GEMINI_API_KEY || process.env.API_VITE_KEY || process.env.API_KEY || '';
+    const apiKey = rawKey.trim().replace(/^["']|["']$/g, '');
+    const ai = new GoogleGenAI({ apiKey });
+    const response = await ai.models.generateContent({
+      model: 'gemini-3-flash-preview',
+      contents: [{ parts: [{ text: prompt }] }],
+      config: { 
+        responseMimeType: "application/json",
+        tools: [{ googleSearch: {} }]
+      }
+    });
+    
+    const text = response.text || "[]";
+    let data;
+    try {
+      data = JSON.parse(text.replace(/```json|```/g, '').trim());
+    } catch (e) {
+      console.error("JSON Parse Error, attempting fallback extraction:", e);
+      const jsonMatch = text.match(/\[\s*\{.*\}\s*\]/s);
+      if (jsonMatch) {
+        data = JSON.parse(jsonMatch[0]);
+      } else {
+        throw new Error("Could not parse Mandi data");
+      }
+    }
+    res.json(data);
+  } catch (error) {
+    console.error("Mandi API Error:", error);
+    res.status(500).json({ error: "Failed to fetch rates" });
+  }
+});
+
+app.get("/api/debug", (req, res) => {
+  try {
+    res.json({
+      cwd: process.cwd(),
+      distExists: fs.existsSync(path.resolve(process.cwd(), "dist")),
+      rootFiles: fs.readdirSync(process.cwd()),
+      env: {
+        NODE_ENV: process.env.NODE_ENV,
+        APP_URL: process.env.APP_URL,
+        PORT: process.env.PORT
+      }
+    });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.get("/api/admin/stats", isAdmin, async (req, res) => {
+  try {
+    let totalUsers = memoryDb.sessions.size;
+    let activeAds = Array.from(memoryDb.ads.values()).filter(a => a.isActive).length;
+    let totalNotifications = memoryDb.notifications.size;
+
+    try {
+      const usersSnap = await getSessionsCol().count().get();
+      totalUsers = usersSnap.data().count;
+    } catch (_) {}
+
+    try {
+      const activeAdsSnap = await getAdsCol().where('isActive', '==', true).count().get();
+      activeAds = activeAdsSnap.data().count;
+    } catch (_) {}
+
+    try {
+      const notificationsSnap = await getNotificationsCol().count().get();
+      totalNotifications = notificationsSnap.data().count;
+    } catch (_) {}
+
+    res.json({
+      totalUsers,
+      activeAds,
+      totalNotifications,
+      systemHealth: 'optimal'
+    });
+  } catch (err) {
+    res.status(500).json({ error: "Failed to fetch stats" });
+  }
+});
+
+app.get("/api/admin/users", isAdmin, async (req, res) => {
+  try {
+    const users = await safeGetSessions();
+    const merged = await Promise.all(users.map(async user => {
+      const profileData = await safeGetProfile(user.id);
+      return {
+        ...user,
+        profile: profileData
+      };
+    }));
+    
+    res.json(merged);
+  } catch (err) {
+    res.status(500).json({ error: "Failed to fetch users" });
+  }
+});
+
+app.patch("/api/admin/users/:id", isAdmin, async (req, res) => {
+  try {
+    const updated = await safeUpdateSessionByUserId(req.params.id, req.body);
+    if (updated) {
+      res.json(updated);
+    } else {
+      res.status(404).json({ error: "User not found" });
+    }
+  } catch (err) {
+    res.status(500).json({ error: "Failed to update user" });
+  }
+});
+
+app.get("/api/admin/profiles", isAdmin, async (req, res) => {
+  try {
+    const data = await safeGetProfiles();
+    res.json(data);
+  } catch (err) {
+    res.status(500).json({ error: "Failed to fetch profiles" });
+  }
+});
+
+app.get("/api/admin/ads", isAdmin, async (req, res) => {
+  try {
+    const ads = await safeGetAllAds();
+    res.json(ads);
+  } catch (err) {
+    res.status(500).json({ error: "Failed to fetch ads" });
+  }
+});
+
+app.post("/api/admin/ads", isAdmin, async (req, res) => {
+  try {
+    const { title, imageUrl, linkUrl, position } = req.body;
+    console.log(`[ADMIN AD] Attempting to create ad: ${title} at position ${position}`);
+    
+    if (!title || !imageUrl || !linkUrl) {
+      console.error("[ADMIN AD] Missing fields", { title: !!title, imageUrl: !!imageUrl, linkUrl: !!linkUrl });
+      return res.status(400).json({ error: "Missing required fields: title, imageUrl, linkUrl" });
+    }
+    
+    const id = Math.random().toString(36).substring(7);
+    const newAd = { 
+      title, 
+      imageUrl, 
+      linkUrl, 
+      position: position || 'top',
+      isActive: true,
+      createdAt: new Date().toISOString(),
+      id 
+    };
+    await safeCreateAd(id, newAd);
+    console.log(`[ADMIN AD] Ad created successfully: ${id}`);
+    res.json(newAd);
+  } catch (err: any) {
+    console.error("Create Ad Error:", err);
+    res.status(500).json({ error: `Internal Server Error: ${err.message}` });
+  }
+});
+
+app.patch("/api/admin/ads/:id", isAdmin, async (req, res) => {
+  try {
+    const updated = await safeUpdateAd(req.params.id, req.body);
+    res.json(updated);
+  } catch (err) {
+    res.status(500).json({ error: "Failed to update ad" });
+  }
+});
+
+app.delete("/api/admin/ads/:id", isAdmin, async (req, res) => {
+  try {
+    await safeDeleteAd(req.params.id);
+    res.json({ success: true });
+  } catch (err) {
+    res.status(500).json({ error: "Failed to delete ad" });
+  }
+});
+
+app.get("/api/admin/notifications", isAdmin, async (req, res) => {
+  try {
+    const list = await safeGetNotifications();
+    res.json(list);
+  } catch (err) {
+    res.status(500).json({ error: "Failed to fetch notifications" });
+  }
+});
+
+app.post("/api/admin/notifications", isAdmin, async (req, res) => {
+  try {
+    const { title, content, type } = req.body;
+    if (!title || !content) {
+      return res.status(400).json({ error: "Title and content are required" });
+    }
+
+    const id = Math.random().toString(36).substring(7);
+    const newNotif = { 
+      title,
+      content,
+      type: type || 'admin',
+      id, 
+      timestamp: new Date().toISOString(), 
+      isRead: false,
+      targetUserId: 'all'
+    };
+    await safeCreateNotification(id, newNotif);
+    res.json(newNotif);
+  } catch (err) {
+    console.error("Create Notification Error:", err);
+    res.status(500).json({ error: "Failed to create notification" });
+  }
+});
+
+app.get("/api/ads/active", async (req, res) => {
+  try {
+    const ads = await safeGetActiveAds();
+    res.json(ads);
+  } catch (err) {
+    res.status(500).json({ error: "Failed to fetch active ads" });
+  }
+});
+
+app.get("/api/notifications", async (req, res) => {
+  try {
+    const notifications = await safeGetActiveNotifications();
+    res.json(notifications);
+  } catch (err) {
+    res.status(500).json({ error: "Failed to fetch notifications" });
+  }
+});
+
+app.post("/api/auth/firebase-sync", async (req, res) => {
+  try {
+    const { uid, email, displayName, photoURL } = req.body;
+    console.log(`Syncing user: ${uid} (${email})`);
+    const sessionId = Math.random().toString(36).substring(7);
+    const userData = { 
+      id: uid, 
+      name: displayName || email?.split('@')[0] || 'Farmer', 
+      email: email, 
+      picture: photoURL,
+      lastLogin: new Date().toISOString()
+    };
+    
+    await safeSetSession(sessionId, userData);
+    console.log(`Session created in fallback: ${sessionId} for user ${uid}`);
+
+    // Pre-create/ensure a profile exists for the user
+    const existingProfile = await safeGetProfile(uid);
+    if (!existingProfile) {
+      await safeSetProfile(uid, {
+        id: uid,
+        name: displayName || email?.split('@')[0] || 'Farmer',
+        language: "English",
+        preferredCrops: [],
+        voiceAssistEnabled: false
+      });
+    }
+    
+    res.cookie("session_id", sessionId, { 
+      httpOnly: true, 
+      secure: true, 
+      sameSite: "none",
+      maxAge: 30 * 24 * 60 * 60 * 1000 // 30 days
+    });
+    res.json({
+      ...userData,
+      sessionId
+    });
+  } catch (err) {
+    console.error("Firebase Sync Error:", err);
+    res.status(500).json({ error: "Failed to create session in database. Check Firestore status." });
+  }
+});
+
+app.get("/api/auth/me", async (req, res) => {
+  const requestId = Math.random().toString(36).substring(7);
+  try {
+    const sessionId = getSessionId(req);
+    console.log(`[AUTH][${requestId}] Check for session: ${sessionId}`);
+    
+    if (!sessionId) {
+      console.log(`[AUTH][${requestId}] No session ID found`);
+      return res.status(401).json({ error: "Not authenticated" });
+    }
+    
+    console.log(`[AUTH][${requestId}] Fetching session...`);
+    const userData = await safeGetSession(sessionId);
+    
+    if (userData) {
+      console.log(`[AUTH][${requestId}] Session found in fallback for user: ${userData.id}`);
+      
+      console.log(`[AUTH][${requestId}] Fetching profile...`);
+      const profileData = await safeGetProfile(userData.id);
+      
+      console.log(`[AUTH][${requestId}] Success`);
+      res.json({
+        user: { ...userData, sessionId },
+        profile: profileData
+      });
+    } else {
+      console.log(`[AUTH][${requestId}] Session ${sessionId} not found`);
+      res.status(401).json({ error: "Not authenticated" });
+    }
+  } catch (err) {
+    console.error(`[AUTH][${requestId}] Error:`, err);
+    res.status(500).json({ error: "Internal server error during auth check" });
+  }
+});
+
+app.post("/api/auth/logout", async (req, res) => {
+  const sessionId = getSessionId(req);
+  if (sessionId) await safeDeleteSession(sessionId);
+  res.clearCookie("session_id");
+  res.json({ success: true });
+});
+
+app.get("/api/profile", async (req, res) => {
+  const sessionId = getSessionId(req);
+  if (!sessionId) return res.status(401).json({ error: "Unauthorized" });
+  
+  try {
+    const user = await safeGetSession(sessionId);
+    if (!user) return res.status(401).json({ error: "Unauthorized" });
+    
+    const profileData = await safeGetProfile(user.id);
+    res.json(profileData);
+  } catch (err) {
+    res.status(500).json({ error: "Failed to fetch profile" });
+  }
+});
+
+app.post("/api/profile", async (req, res) => {
+  const sessionId = getSessionId(req);
+  if (!sessionId) return res.status(401).json({ error: "Unauthorized" });
+  
+  try {
+    const user = await safeGetSession(sessionId);
+    if (!user) return res.status(401).json({ error: "Unauthorized" });
+    
+    await safeSetProfile(user.id, req.body, true);
+    res.json({ success: true });
+  } catch (err) {
+    res.status(500).json({ error: "Failed to update profile" });
+  }
+});
+
+async function startServer() {
+  const isProduction = process.env.NODE_ENV === "production" || !!process.env.K_SERVICE;
+  const distPath = path.resolve(process.cwd(), "dist");
+  const distExists = fs.existsSync(distPath);
+  
+  console.log(`Starting server: isProduction=${isProduction}, distExists=${distExists}`);
+
+  if (!isProduction || !distExists) {
+    try {
+      const { createServer: createViteServer } = await import("vite");
+      const vite = await createViteServer({
+        server: { middlewareMode: true },
+        appType: "spa",
+      });
+      app.use(vite.middlewares);
+      console.log("Vite middleware loaded");
+    } catch (e) {
+      console.error("Failed to load Vite middleware:", e);
+    }
+  } else {
+    app.use(express.static(distPath, { index: false }));
+    console.log("Static file serving loaded");
+  }
+
+  // API 404 Handler - Catch unmatched /api routes before the SPA fallback
+  app.all("/api/*", (req, res) => {
+    console.warn(`[404] Unmatched API route: ${req.method} ${req.url}`);
+    res.status(404).json({ 
+      error: "API route not found",
+      path: req.url,
+      method: req.method
+    });
+  });
+
+  // SPA Fallback - MUST be last and use a function to avoid path-to-regexp issues
+  app.use((req, res, next) => {
+    if (req.method !== 'GET' || req.url.startsWith('/api/')) {
+      return next();
+    }
+    
+    if (isProduction && distExists) {
+      const indexPath = path.join(distPath, "index.html");
+      if (fs.existsSync(indexPath)) {
+        res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0');
+        return res.sendFile(indexPath);
+      }
+    }
+    
+    // If we reach here in dev, Vite handles it. In prod without dist, it's an error.
+    if (isProduction && !distExists) {
+      res.status(404).send("Frontend build not found. Please run npm run build.");
+    } else {
+      next();
+    }
+  });
+
+  const server = http.createServer(app);
+  server.listen(PORT, "0.0.0.0", () => {
+    console.log(`[SERVER] Listening on 0.0.0.0:${PORT}`);
+    console.log(`[SERVER] Environment: ${process.env.NODE_ENV}`);
+    console.log(`[SERVER] Cloud Run Service: ${process.env.K_SERVICE || 'None'}`);
+  });
+}
+
+startServer().catch(err => {
+  console.error("Failed to start server:", err);
+  process.exit(1);
+});

@@ -1,0 +1,41 @@
+{
+  "name": "farmar-guruvin",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "tsx server.ts",
+    "build": "vite build && npx esbuild server.ts --bundle --platform=node --format=cjs --packages=external --sourcemap --outfile=dist/server.cjs",
+    "gcp-build": "npm run build",
+    "start": "node dist/server.cjs",
+    "preview": "vite preview",
+    "lint": "tsc"
+  },
+  "dependencies": {
+    "@google/genai": "1.41.0",
+    "@heroicons/react": "^2.2.0",
+    "@types/cookie-parser": "^1.4.10",
+    "@types/express": "^5.0.6",
+    "@types/node": "^22.14.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@vitejs/plugin-react": "^5.1.4",
+    "cookie-parser": "^1.4.7",
+    "dotenv": "^17.3.1",
+    "express": "^5.2.1",
+    "firebase": "^12.9.0",
+    "firebase-admin": "^13.7.0",
+    "framer-motion": "11.11.17",
+    "google-auth-library": "^10.5.0",
+    "motion": "^12.38.0",
+    "react": "19.0.0",
+    "react-dom": "19.0.0",
+    "tsx": "^4.21.0",
+    "typescript": "~5.8.2",
+    "vite": "^6.4.1",
+    "vite-plugin-pwa": "^1.2.0"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

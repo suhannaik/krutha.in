@@ -1,0 +1,115 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Assumed Data Model
+    // ===============================================================
+    //
+    // Collection: profiles
+    // Document ID: userId (Firebase UID)
+    // Fields:
+    //   - id: string (required) - Firebase UID
+    //   - name: string (required) - Farmer's name
+    //   - email: string (optional) - Farmer's email
+    //   - language: string (required) - Preferred language (en, hi, etc.)
+    //   - location: string (optional) - Farmer's location
+    //   - preferredCrops: list (optional) - List of crop names
+    //   - lastActive: timestamp (optional) - Last activity time
+    //
+    // Collection: mandi_rates
+    // Document ID: rateId
+    // Fields:
+    //   - crop: string (required) - Crop name
+    //   - market: string (required) - Market name
+    //   - state: string (required) - State name
+    //   - price: number (required) - Current price
+    //   - unit: string (required) - Price unit (e.g., per quintal)
+    //   - trend: string (required) - Price trend (up, down, stable)
+    //   - updatedAt: timestamp (required) - Last update time
+    //
+    // Collection: notifications
+    // Document ID: notifId
+    // Fields:
+    //   - type: string (required) - Notification type
+    //   - title: string (required) - Notification title
+    //   - content: string (required) - Notification content
+    //   - timestamp: timestamp (required) - Notification time
+    //   - isRead: bool (required) - Read status
+    //   - targetUserId: string (required) - UID or 'all'
+    //
+    // ===============================================================
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isAuthenticated() && 
+        (request.auth.token.email == "suhannaik521@gmail.com" && request.auth.token.email_verified == true);
+    }
+
+    function isValidProfile(data) {
+      return data.keys().hasAll(['id', 'name', 'language']) &&
+             data.id is string && data.id == request.auth.uid &&
+             data.name is string && data.name.size() > 0 && data.name.size() < 100 &&
+             data.language in ['en', 'hi', 'mr', 'te', 'ta', 'kn', 'gu', 'pa', 'bn'];
+    }
+
+    function isValidMandiRate(data) {
+      return data.keys().hasAll(['crop', 'market', 'price', 'updatedAt']) &&
+             data.crop is string && data.crop.size() > 0 &&
+             data.market is string && data.market.size() > 0 &&
+             data.price is number && data.price >= 0 &&
+             data.updatedAt is timestamp;
+    }
+
+    function isValidNotification(data) {
+      return data.keys().hasAll(['type', 'title', 'content', 'timestamp', 'targetUserId']) &&
+             data.type in ['weather', 'market', 'alert', 'admin'] &&
+             data.title is string && data.title.size() > 0 &&
+             data.content is string && data.content.size() > 0 &&
+             data.timestamp is timestamp &&
+             data.targetUserId is string;
+    }
+
+    // ===============================================================
+    // Rules
+    // ===============================================================
+
+    // Profiles: Only the owner can read/write their own profile
+    match /profiles/{userId} {
+      allow read: if isOwner(userId) || isAdmin();
+      allow create: if isOwner(userId) && isValidProfile(request.resource.data);
+      allow update: if isOwner(userId) && isValidProfile(request.resource.data) && 
+                    request.resource.data.id == resource.data.id;
+      allow delete: if isAdmin();
+    }
+
+    // Mandi Rates: Publicly readable, only admin can write
+    match /mandi_rates/{rateId} {
+      allow read: if true; // Market prices are public
+      allow write: if isAdmin() && isValidMandiRate(request.resource.data);
+    }
+
+    // Notifications: Readable if global or targeted to user, only admin can write
+    match /notifications/{notifId} {
+      allow read: if isAuthenticated() && 
+                  (resource.data.targetUserId == 'all' || resource.data.targetUserId == request.auth.uid || isAdmin());
+      allow write: if isAdmin() && isValidNotification(request.resource.data);
+    }
+
+    // Default Deny
+    match /{path=**} {
+      allow read, write: if false;
+    }
+  }
+}

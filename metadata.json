@@ -1,0 +1,9 @@
+{
+  "name": "Krutha",
+  "description": "An AI-powered agricultural consultant for Indian farmers with Google/Phone login and voice support.",
+  "requestFramePermissions": [
+    "camera",
+    "geolocation",
+    "microphone"
+  ]
+}

@@ -1,0 +1,71 @@
+
+export interface User {
+  id: string;
+  name: string;
+  email?: string;
+  picture?: string;
+  phoneNumber?: string;
+  sessionId?: string;
+}
+
+export interface FarmerProfile {
+  language: string;
+  lastSearches?: string[];
+  user?: User;
+  location?: string;
+  preferredCrops?: string[];
+  voiceAssistEnabled?: boolean;
+  soilHealthCardUrl?: string;
+  soilHealthCardName?: string;
+  soilHealthReport?: {
+    ph: string;
+    nitrogen: string;
+    phosphorus: string;
+    potassium: string;
+    organicCarbon: string;
+    zinc: string;
+    soilType: string;
+  };
+}
+
+export interface ChatMessage {
+  id: string;
+  role: 'user' | 'model';
+  text: string;
+  image?: string;
+  videoUrl?: string;
+  pdfUrl?: string;
+  moreInfo?: string;
+  videoPrompt?: string;
+  sources?: Array<{ title: string; uri: string }>;
+}
+
+export interface AppNotification {
+  id: string;
+  type: 'weather' | 'market' | 'alert' | 'admin';
+  title: string;
+  content: string;
+  timestamp: Date;
+  isRead: boolean;
+}
+
+export interface AdBanner {
+  id: string;
+  imageUrl: string;
+  linkUrl: string;
+  position: 'top' | 'bottom' | 'chat';
+  isActive: boolean;
+  title: string;
+}
+
+export interface AdminStats {
+  totalUsers: number;
+  activeAds: number;
+  totalNotifications: number;
+  systemHealth?: 'optimal' | 'degraded' | 'down';
+}
+
+export interface AdminUser extends User {
+  profile?: FarmerProfile;
+  lastActive?: Date;
+}

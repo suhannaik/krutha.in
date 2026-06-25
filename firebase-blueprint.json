@@ -1,0 +1,64 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "User Profile",
+      "description": "Stores farmer preferences and location data.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Firebase UID" },
+        "name": { "type": "string" },
+        "email": { "type": "string", "format": "email" },
+        "language": { "type": "string", "enum": ["en", "hi", "mr", "te", "ta", "kn", "gu", "pa", "bn"] },
+        "location": { "type": "string" },
+        "preferredCrops": { "type": "array", "items": { "type": "string" } },
+        "lastActive": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "language"]
+    },
+    "MandiRate": {
+      "title": "Mandi Rate",
+      "description": "Market prices for different crops in various locations.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "crop": { "type": "string" },
+        "market": { "type": "string" },
+        "state": { "type": "string" },
+        "price": { "type": "number" },
+        "unit": { "type": "string" },
+        "trend": { "type": "string", "enum": ["up", "down", "stable"] },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["crop", "market", "price", "updatedAt"]
+    },
+    "Notification": {
+      "title": "Notification",
+      "description": "Alerts for weather, market changes, or admin messages.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "type": { "type": "string", "enum": ["weather", "market", "alert", "admin"] },
+        "title": { "type": "string" },
+        "content": { "type": "string" },
+        "timestamp": { "type": "string", "format": "date-time" },
+        "isRead": { "type": "boolean" },
+        "targetUserId": { "type": "string", "description": "UID of the user, or 'all' for global" }
+      },
+      "required": ["type", "title", "content", "timestamp"]
+    }
+  },
+  "firestore": {
+    "/profiles/{userId}": {
+      "schema": "UserProfile",
+      "description": "Individual farmer profiles."
+    },
+    "/mandi_rates/{rateId}": {
+      "schema": "MandiRate",
+      "description": "Global market price data."
+    },
+    "/notifications/{notifId}": {
+      "schema": "Notification",
+      "description": "System and user-specific notifications."
+    }
+  }
+}
