@@ -21,15 +21,24 @@ process.on('unhandledRejection', (reason, promise) => {
   console.error('UNHANDLED REJECTION at:', promise, 'reason:', reason);
 });
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
+// Resolve directory name safely for both ES Modules (dev) and CommonJS (compiled production)
+let currentDirname = process.cwd();
+try {
+  if (typeof import.meta !== 'undefined' && import.meta && import.meta.url) {
+    currentDirname = path.dirname(fileURLToPath(import.meta.url));
+  } else if (typeof __dirname !== 'undefined') {
+    currentDirname = __dirname;
+  }
+} catch (e) {
+  currentDirname = process.cwd();
+}
 
 // Initialize Firebase Admin
 let appConfig: any = {};
 try {
   const possiblePaths = [
     path.resolve(process.cwd(), "firebase-applet-config.json"),
-    path.resolve(__dirname, "firebase-applet-config.json"),
+    path.resolve(currentDirname, "firebase-applet-config.json"),
     "./firebase-applet-config.json"
   ];
   
