@@ -6,7 +6,7 @@ FROM node:20-slim
 WORKDIR /app
 
 # Copy package files first for better caching
-COPY package.json package-lock.json* ./
+COPY package.json package-lock.json* .npmrc* ./
 
 # Install ALL dependencies (including build tools)
 RUN npm install
