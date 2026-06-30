@@ -878,7 +878,7 @@ async function startServer() {
   }
 
   // API 404 Handler - Catch unmatched /api routes before the SPA fallback
-  app.all("/api/*", (req, res) => {
+  app.all("/api/*all", (req, res) => {
     console.warn(`[404] Unmatched API route: ${req.method} ${req.url}`);
     res.status(404).json({ 
       error: "API route not found",
