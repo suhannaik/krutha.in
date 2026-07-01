@@ -80,9 +80,21 @@ if (!admin.apps.length) {
   }
 }
 
+// Safely resolve the database ID. If we are running in a custom production Cloud Run deployment (K_SERVICE is set)
+// and the database ID starts with "ai-studio-", override it to "(default)" since production Firestore in the user's
+// project uses the default database instance.
+let resolvedDbId = appConfig.firestoreDatabaseId || "(default)";
+if (process.env.K_SERVICE && resolvedDbId.startsWith("ai-studio-")) {
+  console.log(`[BOOT] Production Cloud Run detected. Overriding database ID '${resolvedDbId}' to '(default)' for project '${appConfig.projectId}'.`);
+  resolvedDbId = "(default)";
+}
+
 let db: admin.firestore.Firestore;
 try {
-  db = getFirestore(admin.apps.length ? admin.app() : admin.initializeApp({ projectId: appConfig.projectId }), appConfig.firestoreDatabaseId || "(default)");
+  db = getFirestore(
+    admin.apps.length ? admin.app() : admin.initializeApp({ projectId: appConfig.projectId }),
+    resolvedDbId
+  );
 } catch (e) {
   console.error("Critical: Failed to initialize Firestore. Server will attempt to start anyway.", e);
   // Fallback to a proxy or handle errors in routes
@@ -93,7 +105,7 @@ const getCol = (name: string) => {
   if (!db) {
     // If db failed initially, try one more time
     try {
-      db = getFirestore(admin.app(), appConfig.firestoreDatabaseId || "(default)");
+      db = getFirestore(admin.app(), resolvedDbId);
     } catch (e) {
       throw new Error(`Firestore not initialized. Cannot access ${name}`);
     }
