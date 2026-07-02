@@ -8,19 +8,45 @@ import './index.css';
 // This automatically injects the Krutha session ID from localStorage into outbound request headers.
 const { fetch: originalFetch } = window;
 window.fetch = async (...args) => {
-  const [resource, config] = args;
   const sessionId = localStorage.getItem('krutha_session_id');
-  if (sessionId && typeof resource === 'string' && (resource.startsWith('/') || resource.startsWith(window.location.origin))) {
-    const updatedConfig = { ...(config || {}) };
-    const headers = new Headers(updatedConfig.headers || {});
-    if (!headers.has('x-session-id')) {
-      headers.set('x-session-id', sessionId);
+  if (!sessionId) {
+    return originalFetch(...args);
+  }
+
+  const [resource, config] = args;
+
+  if (typeof resource === 'string') {
+    if (resource.startsWith('/') || resource.startsWith(window.location.origin)) {
+      const updatedConfig = { ...(config || {}) };
+      const headers = new Headers(updatedConfig.headers || {});
+      if (!headers.has('x-session-id')) {
+        headers.set('x-session-id', sessionId);
+      }
+      if (!headers.has('Authorization')) {
+        headers.set('Authorization', `Bearer ${sessionId}`);
+      }
+      updatedConfig.headers = headers;
+      return originalFetch(resource, updatedConfig);
     }
-    if (!headers.has('Authorization')) {
-      headers.set('Authorization', `Bearer ${sessionId}`);
+  } else if (resource && typeof resource === 'object' && ('url' in resource || resource instanceof Request)) {
+    const reqObj = resource as Request;
+    const url = reqObj.url;
+    if (url.startsWith('/') || url.startsWith(window.location.origin)) {
+      const headers = new Headers(reqObj.headers);
+      if (!headers.has('x-session-id')) {
+        headers.set('x-session-id', sessionId);
+      }
+      if (!headers.has('Authorization')) {
+        headers.set('Authorization', `Bearer ${sessionId}`);
+      }
+      // Clone request with the new headers
+      try {
+        const updatedRequest = new Request(reqObj, { headers });
+        return originalFetch(updatedRequest, config);
+      } catch (e) {
+        console.warn('[FETCH INTERCEPTOR] Failed to clone Request object, attempting fallback:', e);
+      }
     }
-    updatedConfig.headers = headers;
-    return originalFetch(resource, updatedConfig);
   }
   return originalFetch(...args);
 };

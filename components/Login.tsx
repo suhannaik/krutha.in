@@ -325,6 +325,16 @@ const Login: React.FC<LoginProps> = ({ onLogin }) => {
             exit={{ opacity: 0, y: -10 }}
             className="space-y-4"
           >
+            {window.self !== window.top && (
+              <div className="p-4 bg-amber-50 rounded-2xl border border-amber-200 text-amber-800 text-[11px] font-medium leading-relaxed flex items-start gap-3 shadow-xs">
+                <span className="text-amber-500 shrink-0 text-sm mt-0.5">⚠️</span>
+                <div>
+                  <strong className="font-bold text-amber-900 block mb-0.5">Preview Iframe Detected</strong>
+                  Browsers often block Google login popups inside preview panels. If Google sign-in fails or is slow, please click the dark button below to login instantly with a <strong className="font-bold underline text-amber-900">Demo Account</strong>!
+                </div>
+              </div>
+            )}
+
             <button 
               onClick={handleGoogleLogin}
               disabled={isLoading}
