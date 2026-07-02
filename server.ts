@@ -80,24 +80,46 @@ if (!admin.apps.length) {
   }
 }
 
-// Safely resolve the database ID. If we are running in a custom production Cloud Run deployment (K_SERVICE is set)
-// and the database ID starts with "ai-studio-", override it to "(default)" since production Firestore in the user's
-// project uses the default database instance.
 let resolvedDbId = appConfig.firestoreDatabaseId || "(default)";
-if (process.env.K_SERVICE && resolvedDbId.startsWith("ai-studio-")) {
-  console.log(`[BOOT] Production Cloud Run detected. Overriding database ID '${resolvedDbId}' to '(default)' for project '${appConfig.projectId}'.`);
-  resolvedDbId = "(default)";
-}
-
 let db: admin.firestore.Firestore;
-try {
-  db = getFirestore(
-    admin.apps.length ? admin.app() : admin.initializeApp({ projectId: appConfig.projectId }),
-    resolvedDbId
-  );
-} catch (e) {
-  console.error("Critical: Failed to initialize Firestore. Server will attempt to start anyway.", e);
-  // Fallback to a proxy or handle errors in routes
+
+async function discoverDatabaseId() {
+  const idsToTry: string[] = [];
+  if (appConfig.firestoreDatabaseId) {
+    idsToTry.push(appConfig.firestoreDatabaseId);
+  }
+  if (!idsToTry.includes("(default)")) {
+    idsToTry.push("(default)");
+  }
+  
+  console.log(`[BOOT] Testing and verifying Firestore database IDs: ${idsToTry.join(", ")}`);
+  
+  for (const dbId of idsToTry) {
+    try {
+      const testDb = getFirestore(
+        admin.apps.length ? admin.app() : admin.initializeApp({ projectId: appConfig.projectId }),
+        dbId
+      );
+      // Attempt a minor read operation to verify if the database actually exists and is accessible.
+      // Admin SDK bypasses security rules, so a doc read is fully authorized.
+      await testDb.collection("_health_check_").doc("test").get();
+      console.log(`[BOOT] SUCCESSFULLY verified connection to Firestore database: '${dbId}'`);
+      resolvedDbId = dbId;
+      db = testDb;
+      return;
+    } catch (err: any) {
+      console.log(`[BOOT] Connection to Firestore database '${dbId}' failed or not found:`, err.message || err.toString());
+    }
+  }
+  
+  // Fallback to first option if verification couldn't be confirmed
+  console.warn(`[BOOT] Could not verify database connection. Defaulting to first option: '${idsToTry[0]}'`);
+  resolvedDbId = idsToTry[0];
+  try {
+    db = getFirestore(admin.apps.length ? admin.app() : admin.initializeApp({ projectId: appConfig.projectId }), resolvedDbId);
+  } catch (e) {
+    console.error("[BOOT] Failed to initialize fallback Firestore instance:", e);
+  }
 }
 
 // Helper to get collections safely
@@ -866,6 +888,9 @@ app.post("/api/profile", async (req, res) => {
 });
 
 async function startServer() {
+  // Test and discover the correct Firestore database ID before accepting requests
+  await discoverDatabaseId();
+
   const isProduction = process.env.NODE_ENV === "production" || !!process.env.K_SERVICE;
   const distPath = path.resolve(process.cwd(), "dist");
   const distExists = fs.existsSync(distPath);
