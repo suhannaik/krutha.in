@@ -346,28 +346,6 @@ const Login: React.FC<LoginProps> = ({ onLogin }) => {
               </span>
             </button>
 
-            <div className="relative my-4 flex items-center justify-center">
-              <div className="absolute inset-0 flex items-center">
-                <div className="w-full border-t border-stone-150"></div>
-              </div>
-              <span className="relative px-3 bg-white text-[10px] uppercase tracking-widest font-black text-stone-400">or</span>
-            </div>
-
-            <button 
-              onClick={handleDemoLogin}
-              disabled={isLoading}
-              className="w-full p-4 bg-stone-900 border border-stone-950 text-white rounded-2xl flex items-center justify-center gap-3 hover:bg-stone-800 transition-all shadow-md active:scale-[0.98] disabled:opacity-50 font-black uppercase tracking-wider text-xs"
-            >
-              <svg className="w-5 h-5 text-green-400 animate-pulse" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2.5">
-                <path strokeLinecap="round" strokeLinejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z" strokeWidth="3" />
-              </svg>
-              <span>{isLoading ? 'Connecting Demo...' : 'Proceed with Demo Farmer Account'}</span>
-            </button>
-            
-            <p className="text-center font-bold text-[9px] text-green-700 mt-1 uppercase tracking-widest leading-normal">
-              ⚡ Recommended for Iframe & Quick Preview
-            </p>
-            
             <p className="text-center text-[10px] text-stone-400 mt-6 leading-relaxed">
               By continuing, you agree to Krutha's <br/>
               <span className="underline cursor-pointer">Terms of Service</span> and <span className="underline cursor-pointer">Privacy Policy</span>

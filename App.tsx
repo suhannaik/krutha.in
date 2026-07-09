@@ -53,6 +53,14 @@ const App: React.FC = () => {
   const [soilReportOpen, setSoilReportOpen] = useState(false);
   const [showSettingsInDrawer, setShowSettingsInDrawer] = useState(false);
   const [isUploadingSoil, setIsUploadingSoil] = useState(false);
+  const [isTrackerOpen, setIsTrackerOpen] = useState(false);
+  const [trackerCrop, setTrackerCrop] = useState('');
+  const [trackerType, setTrackerType] = useState<'fertilizer' | 'pesticide'>('fertilizer');
+  const [trackerName, setTrackerName] = useState('');
+  const [trackerDate, setTrackerDate] = useState(() => new Date().toISOString().split('T')[0]);
+  const [trackerDosage, setTrackerDosage] = useState('');
+  const [trackerNotes, setTrackerNotes] = useState('');
+  const [newCropInput, setNewCropInput] = useState('');
 
   const bulletinShownRef = useRef<string | null>(localStorage.getItem('lastBulletinDate'));
   
@@ -312,6 +320,73 @@ const App: React.FC = () => {
     }
   };
 
+  const handleAddCustomCrop = async () => {
+    if (!newCropInput.trim() || !profile) return;
+    const crop = newCropInput.trim();
+    const crops = profile.preferredCrops || [];
+    if (!crops.includes(crop)) {
+      const updatedCrops = [...crops, crop];
+      const updated = { ...profile, preferredCrops: updatedCrops };
+      setProfile(updated);
+      try {
+        await fetch('/api/profile', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(updated)
+        });
+      } catch (err) {
+        console.error("Failed to save custom crop preference", err);
+      }
+    }
+    setNewCropInput('');
+  };
+
+  const handleAddTrackerEntry = async () => {
+    if (!profile || !trackerCrop || !trackerName || !trackerDosage) return;
+    const newEntry = {
+      id: Math.random().toString(36).substring(7),
+      crop: trackerCrop,
+      type: trackerType,
+      name: trackerName,
+      date: trackerDate,
+      dosage: trackerDosage,
+      notes: trackerNotes
+    };
+    const currentHistory = profile.appHistory || [];
+    const updatedHistory = [newEntry, ...currentHistory];
+    const updated = { ...profile, appHistory: updatedHistory };
+    setProfile(updated);
+    try {
+      await fetch('/api/profile', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(updated)
+      });
+      setTrackerName('');
+      setTrackerDosage('');
+      setTrackerNotes('');
+    } catch (err) {
+      console.error("Failed to save application entry", err);
+    }
+  };
+
+  const handleDeleteTrackerEntry = async (id: string) => {
+    if (!profile) return;
+    const currentHistory = profile.appHistory || [];
+    const updatedHistory = currentHistory.filter(entry => entry.id !== id);
+    const updated = { ...profile, appHistory: updatedHistory };
+    setProfile(updated);
+    try {
+      await fetch('/api/profile', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(updated)
+      });
+    } catch (err) {
+      console.error("Failed to delete application entry", err);
+    }
+  };
+
   const handleLogout = async () => {
     localStorage.removeItem('krutha_session_id');
     await fetch('/api/auth/logout', { method: 'POST' });
@@ -402,6 +477,24 @@ const App: React.FC = () => {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ ...profile, lastSearches: newSearches })
         });
+      }
+
+      // Dynamically load Mandi rates for searched crop in the top ticker rates!
+      const knownCrops = ['Wheat', 'Rice', 'Cotton', 'Onion', 'Tomato', 'Potato', 'Soybean', 'Chilli', 'Sugarcane', 'Paddy', 'Areca', 'Coffee', 'Pepper', 'Maize'];
+      const foundCrop = knownCrops.find(c => query.toLowerCase().includes(c.toLowerCase()));
+      if (foundCrop) {
+        fetch('/api/mandi/rates', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ prompt: `Give me 5 mandi rates for ${foundCrop} as a simple JSON array of objects with 'crop' (include mandi city name like "${foundCrop} - Indore") and 'price' fields.` })
+        })
+        .then(r => r.json())
+        .then(rates => {
+          if (Array.isArray(rates) && rates.length > 0) {
+            setTickerRates(rates);
+          }
+        })
+        .catch(e => console.error("Searched crop rate fetch error", e));
       }
     }
   };
@@ -504,7 +597,7 @@ const App: React.FC = () => {
           </div>
 
           {/* Mandi Ticker - Top Bar prominent */}
-          <div className="flex-1 overflow-hidden bg-stone-900 border border-white/10 rounded-xl sm:rounded-2xl py-1.5 sm:py-2 px-2 sm:px-4 shadow-2xl flex items-center gap-2 sm:gap-4 max-w-[120px] xs:max-w-[180px] sm:max-w-none">
+          <div className="flex-1 overflow-hidden bg-stone-900 border border-white/10 rounded-xl sm:rounded-2xl py-1.5 sm:py-2 px-2 sm:px-4 shadow-2xl flex items-center gap-2 sm:gap-4 min-w-0 max-w-sm sm:max-w-none">
             <div className="flex items-center gap-1 sm:gap-1.5 shrink-0 border-r border-white/20 pr-2 sm:pr-4">
               <div className="w-1.5 h-1.5 sm:w-2 sm:h-2 bg-green-500 rounded-full animate-pulse" />
               <span className="text-[8px] sm:text-[10px] font-black uppercase tracking-widest text-white hidden xs:inline">Live</span>
@@ -866,14 +959,15 @@ const App: React.FC = () => {
                           </div>
 
                           {/* Choose Crops */}
-                          <div className="space-y-1.5">
+                          <div className="space-y-2">
                             <label className="text-[10px] font-black uppercase tracking-widest text-[#15803d]">My Crops</label>
                             <div className="flex flex-wrap gap-1.5">
-                              {['Wheat', 'Paddy', 'Chilli', 'Soybean', 'Sugarcane', 'Cotton'].map(crop => {
+                              {Array.from(new Set(['Wheat', 'Paddy', 'Chilli', 'Soybean', 'Sugarcane', 'Cotton', ...(profile.preferredCrops || [])])).map(crop => {
                                 const active = (profile.preferredCrops || []).includes(crop);
                                 return (
                                   <button
                                     key={crop}
+                                    type="button"
                                     onClick={() => handleToggleCropPreference(crop)}
                                     className={`px-3 py-1.5 text-xs font-black uppercase rounded-lg border transition-all ${active ? 'bg-green-50 text-green-800 border-green-300 dark:bg-green-950 dark:text-green-300 dark:border-green-900' : 'bg-transparent text-stone-500 border-stone-200 dark:border-stone-800 hover:border-stone-400'}`}
                                   >
@@ -882,10 +976,71 @@ const App: React.FC = () => {
                                 );
                               })}
                             </div>
+                            
+                            <div className="flex gap-2 pt-1">
+                              <input 
+                                type="text" 
+                                placeholder="Add crop (e.g. Onion)"
+                                value={newCropInput}
+                                onChange={(e) => setNewCropInput(e.target.value)}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') {
+                                    e.preventDefault();
+                                    handleAddCustomCrop();
+                                  }
+                                }}
+                                className="flex-1 px-3 py-1.5 text-xs font-bold bg-stone-50 dark:bg-stone-950 border border-stone-200 dark:border-stone-800 rounded-xl outline-none focus:border-green-500 text-stone-800 dark:text-stone-100 placeholder:text-stone-400"
+                              />
+                              <button
+                                type="button"
+                                onClick={handleAddCustomCrop}
+                                className="px-3 py-1.5 bg-green-700 hover:bg-green-800 text-white text-[10px] font-black uppercase tracking-wider rounded-xl transition-colors shrink-0"
+                              >
+                                Add
+                              </button>
+                            </div>
                           </div>
                         </motion.div>
                       )}
                     </AnimatePresence>
+                  </div>
+
+                  {/* Section: Search History inside Drawer */}
+                  {profile.lastSearches && profile.lastSearches.length > 0 && (
+                    <div className="space-y-2.5 pt-3 border-t border-stone-100 dark:border-stone-850">
+                      <h4 className="text-xs font-black text-stone-500 dark:text-stone-400 uppercase tracking-widest">Recent Searches</h4>
+                      <div className="flex flex-col gap-1.5 max-h-36 overflow-y-auto scrollbar-hide">
+                        {profile.lastSearches.map((s, i) => (
+                          <button
+                            key={i}
+                            type="button"
+                            onClick={() => {
+                              setChatInitialQuery(s);
+                              setActiveTab('chat');
+                              setIsDrawerOpen(false);
+                            }}
+                            className="w-full text-left px-3 py-2 bg-stone-50/50 dark:bg-stone-950/40 hover:bg-stone-100 dark:hover:bg-stone-850 text-stone-700 dark:text-stone-300 rounded-xl text-xs font-bold transition-all border border-stone-200/40 dark:border-stone-800/40 truncate flex items-center gap-2"
+                          >
+                            <span className="text-stone-400 shrink-0">🔍</span>
+                            <span className="truncate">{s}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Section: Application Logs Tracker trigger button */}
+                  <div className="space-y-2 pt-3 border-t border-stone-100 dark:border-stone-850">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsDrawerOpen(false);
+                        setIsTrackerOpen(true);
+                      }}
+                      className="w-full py-3.5 bg-green-50 dark:bg-green-950/20 hover:bg-green-100 dark:hover:bg-green-950/40 text-green-700 dark:text-green-300 rounded-2xl text-xs font-black uppercase tracking-widest transition-colors flex items-center justify-center gap-2 border border-green-100/50 dark:border-green-900/50 shadow-xs cursor-pointer"
+                    >
+                      📋 Application History
+                    </button>
                   </div>
 
                 </div>
@@ -1051,6 +1206,182 @@ const App: React.FC = () => {
               content={bulletinContent} 
               onClose={() => setIsBulletinOpen(false)} 
             />
+          )}
+
+          {isTrackerOpen && profile && (
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              className="fixed inset-0 bg-stone-900/60 backdrop-blur-md z-[130] flex items-center justify-center p-4 overflow-y-auto select-none font-outfit"
+            >
+              <motion.div
+                initial={{ scale: 0.95, y: 30 }}
+                animate={{ scale: 1, y: 0 }}
+                exit={{ scale: 0.95, y: 30 }}
+                className="bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 rounded-[36px] max-w-lg w-full p-6 sm:p-8 space-y-6 shadow-2xl relative max-h-[90vh] overflow-y-auto scrollbar-hide"
+              >
+                <button
+                  onClick={() => setIsTrackerOpen(false)}
+                  className="absolute top-5 right-5 p-1.5 bg-stone-100 dark:bg-stone-800 hover:bg-stone-200 dark:hover:bg-stone-700 text-stone-500 hover:text-stone-800 dark:text-stone-300 rounded-full transition-colors cursor-pointer"
+                >
+                  <XMarkIcon className="w-5 h-5" />
+                </button>
+
+                <div>
+                  <span className="px-3 py-1 text-[9px] font-black uppercase tracking-widest bg-green-100 text-green-800 dark:bg-green-950 dark:text-green-300 rounded-full inline-block">
+                    Farm Diary
+                  </span>
+                  <h3 className="text-2xl font-black text-stone-900 dark:text-white leading-tight mt-1.5">
+                    Application History
+                  </h3>
+                  <p className="text-[11px] text-stone-400 dark:text-stone-500 font-bold uppercase tracking-wider">
+                    Log and track fertilizer & pesticide usage per crop
+                  </p>
+                </div>
+
+                {/* Form to Log New Entry */}
+                <div className="bg-stone-50 dark:bg-stone-950 p-5 rounded-[24px] border border-stone-200/40 dark:border-stone-850 space-y-3">
+                  <h4 className="text-[10px] font-black uppercase tracking-wider text-green-700 dark:text-green-400">Log New Application</h4>
+                  
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[9px] font-black uppercase tracking-widest text-stone-400 mb-1">Crop</label>
+                      <select 
+                        value={trackerCrop}
+                        onChange={(e) => setTrackerCrop(e.target.value)}
+                        className="w-full px-3 py-2 text-xs font-bold bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 rounded-xl outline-none text-stone-800 dark:text-stone-100"
+                      >
+                        <option value="">Select Crop...</option>
+                        {Array.from(new Set(['Wheat', 'Paddy', 'Chilli', 'Soybean', 'Sugarcane', 'Cotton', ...(profile.preferredCrops || [])])).map(c => (
+                          <option key={c} value={c}>{c}</option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-[9px] font-black uppercase tracking-widest text-stone-400 mb-1">Type</label>
+                      <select 
+                        value={trackerType}
+                        onChange={(e) => setTrackerType(e.target.value as any)}
+                        className="w-full px-3 py-2 text-xs font-bold bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 rounded-xl outline-none text-stone-800 dark:text-stone-100"
+                      >
+                        <option value="fertilizer">Fertilizer</option>
+                        <option value="pesticide">Pesticide</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[9px] font-black uppercase tracking-widest text-stone-400 mb-1">Name (e.g. Urea, Neem Oil)</label>
+                      <input 
+                        type="text"
+                        placeholder="Material name..."
+                        value={trackerName}
+                        onChange={(e) => setTrackerName(e.target.value)}
+                        className="w-full px-3 py-2 text-xs font-bold bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 rounded-xl outline-none text-stone-800 dark:text-stone-100"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-[9px] font-black uppercase tracking-widest text-stone-400 mb-1">Dosage (e.g. 50 kg/acre)</label>
+                      <input 
+                        type="text"
+                        placeholder="e.g. 50 kg/acre"
+                        value={trackerDosage}
+                        onChange={(e) => setTrackerDosage(e.target.value)}
+                        className="w-full px-3 py-2 text-xs font-bold bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 rounded-xl outline-none text-stone-800 dark:text-stone-100"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[9px] font-black uppercase tracking-widest text-stone-400 mb-1">Date</label>
+                      <input 
+                        type="date"
+                        value={trackerDate}
+                        onChange={(e) => setTrackerDate(e.target.value)}
+                        className="w-full px-3 py-2 text-xs font-bold bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 rounded-xl outline-none text-stone-800 dark:text-stone-100 font-sans"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-[9px] font-black uppercase tracking-widest text-stone-400 mb-1">Notes (Optional)</label>
+                      <input 
+                        type="text"
+                        placeholder="Applied before rain..."
+                        value={trackerNotes}
+                        onChange={(e) => setTrackerNotes(e.target.value)}
+                        className="w-full px-3 py-2 text-xs font-bold bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 rounded-xl outline-none text-stone-800 dark:text-stone-100"
+                      />
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={handleAddTrackerEntry}
+                    disabled={!trackerCrop || !trackerName || !trackerDosage}
+                    className="w-full py-2.5 bg-[#15803d] hover:bg-green-700 disabled:opacity-40 text-white rounded-xl text-xs font-black uppercase tracking-wider transition-colors shadow-md cursor-pointer"
+                  >
+                    + Save to Farm History
+                  </button>
+                </div>
+
+                {/* History list */}
+                <div className="space-y-3">
+                  <h4 className="text-[10px] font-black uppercase tracking-wider text-stone-400">Logged Applications</h4>
+                  
+                  <div className="space-y-2 max-h-52 overflow-y-auto scrollbar-hide pr-1">
+                    {!profile.appHistory || profile.appHistory.length === 0 ? (
+                      <div className="text-center py-6 border-2 border-dashed border-stone-200 dark:border-stone-800 rounded-2xl">
+                        <p className="text-xs font-bold text-stone-400">No applications logged yet.</p>
+                        <p className="text-[10px] text-stone-400 mt-1">Use the form above to log your first treatment.</p>
+                      </div>
+                    ) : (
+                      profile.appHistory.map((entry) => (
+                        <div 
+                          key={entry.id} 
+                          className="flex items-center justify-between p-3.5 bg-stone-50 dark:bg-stone-950 border border-stone-200/40 dark:border-stone-850 rounded-2xl text-xs font-medium"
+                        >
+                          <div className="space-y-1">
+                            <div className="flex items-center gap-2">
+                              <span className="font-extrabold text-stone-900 dark:text-white">{entry.crop}</span>
+                              <span className={`px-1.5 py-0.5 rounded text-[8px] font-black uppercase tracking-widest ${
+                                entry.type === 'fertilizer' 
+                                  ? 'bg-blue-50 text-blue-700 dark:bg-blue-950/40 dark:text-blue-300' 
+                                  : 'bg-orange-50 text-orange-700 dark:bg-orange-950/40 dark:text-orange-300'
+                              }`}>
+                                {entry.type}
+                              </span>
+                            </div>
+                            <p className="text-stone-600 dark:text-stone-400 font-bold">{entry.name} - <span className="text-stone-400 font-medium">{entry.dosage}</span></p>
+                            <p className="text-[9px] text-stone-400 font-bold">{entry.date} {entry.notes && `• "${entry.notes}"`}</p>
+                          </div>
+                          
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteTrackerEntry(entry.id)}
+                            className="p-1.5 hover:bg-red-50 text-stone-400 hover:text-red-600 rounded-lg transition-colors cursor-pointer"
+                            title="Delete Log"
+                          >
+                            ✕
+                          </button>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+
+                <button
+                  onClick={() => setIsTrackerOpen(false)}
+                  className="w-full py-3 bg-stone-100 hover:bg-stone-200 text-stone-800 dark:bg-stone-800 dark:hover:bg-stone-700 dark:text-white rounded-2xl text-xs font-black uppercase tracking-widest transition-colors cursor-pointer"
+                >
+                  Close Tracker
+                </button>
+              </motion.div>
+            </motion.div>
           )}
         </AnimatePresence>
       </main>

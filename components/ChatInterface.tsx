@@ -336,46 +336,20 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({
             >
               <div className="relative group">
                 <div className="absolute inset-0 bg-green-400 blur-3xl opacity-20 group-hover:opacity-40 transition-opacity rounded-full"></div>
-                <div className="p-8 bg-white shadow-2xl rounded-[40px] relative z-10 border border-white/50 ring-1 ring-stone-900/5">
-                  <SparklesIcon className="w-16 h-16 text-green-600 float-animation mx-auto" />
+                <div className="p-8 bg-white dark:bg-stone-900 shadow-2xl rounded-[40px] relative z-10 border border-white/50 dark:border-stone-800 ring-1 ring-stone-900/5">
+                  <SparklesIcon className="w-16 h-16 text-green-600 dark:text-green-400 float-animation mx-auto" />
                 </div>
               </div>
               
               <div className="space-y-2">
-                <h2 className="text-4xl font-black text-stone-800 tracking-tight">Krutha: Your AI Guru</h2>
-                <p className="max-w-md mx-auto text-stone-500 font-medium">Get real-time Mandi rates and expert crop advice.</p>
+                <h2 className="text-4xl font-black text-stone-800 dark:text-stone-100 tracking-tight">Krutha: Your AI Guru</h2>
+                <p className="max-w-md mx-auto text-stone-500 dark:text-stone-400 font-medium">Get real-time Mandi rates and expert crop advice.</p>
               </div>
-
-              {/* Voice Assist Toggle */}
-              <button 
-                onClick={() => setVoiceAssistEnabled(!voiceAssistEnabled)}
-                className={`flex items-center gap-4 px-8 py-5 rounded-[24px] transition-all shadow-xl group border-2 ${
-                  voiceAssistEnabled 
-                  ? 'bg-green-700 border-green-500 text-white shadow-green-900/20' 
-                  : 'bg-white border-stone-100 text-stone-600 hover:border-green-300'
-                }`}
-              >
-                <div className={`p-3 rounded-xl ${voiceAssistEnabled ? 'bg-white/20' : 'bg-green-100'}`}>
-                  <SpeakerWaveIcon className={`w-6 h-6 ${voiceAssistEnabled ? 'text-white' : 'text-green-700'}`} />
-                </div>
-                <div className="text-left">
-                  <p className="text-xs font-black uppercase tracking-widest">Voice Assistant</p>
-                  <p className={`text-[10px] font-bold ${voiceAssistEnabled ? 'text-green-100' : 'text-stone-400'}`}>
-                    {voiceAssistEnabled ? 'Auto-speak is ON' : 'Turn on to hear Guru\'s voice'}
-                  </p>
-                </div>
-                <div className={`w-12 h-6 rounded-full relative transition-colors ${voiceAssistEnabled ? 'bg-green-400' : 'bg-stone-200'}`}>
-                  <motion.div 
-                    animate={{ x: voiceAssistEnabled ? 24 : 0 }}
-                    className="absolute top-1 left-1 w-4 h-4 bg-white rounded-full shadow-sm"
-                  />
-                </div>
-              </button>
 
               {/* Search History */}
               {profile.lastSearches && profile.lastSearches.length > 0 && (
                 <div className="w-full max-w-2xl text-left space-y-4">
-                  <h3 className="text-[10px] font-black uppercase tracking-[0.2em] text-stone-400 ml-4">Search History</h3>
+                  <h3 className="text-[10px] font-black uppercase tracking-[0.2em] text-stone-400 dark:text-stone-500 ml-4">Search History</h3>
                   <div className="flex flex-wrap gap-2 px-2">
                     {profile.lastSearches.map((s, i) => (
                       <motion.button
@@ -383,7 +357,7 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({
                         whileHover={{ scale: 1.05 }}
                         whileTap={{ scale: 0.95 }}
                         onClick={() => handleSend(s)}
-                        className="px-4 py-2 bg-stone-100 border border-stone-200 rounded-xl text-xs font-bold text-stone-600 hover:bg-stone-200 transition-all"
+                        className="px-4 py-2 bg-stone-100 dark:bg-stone-800 border border-stone-200/50 dark:border-stone-700/50 rounded-xl text-xs font-bold text-stone-600 dark:text-stone-300 hover:bg-stone-200 dark:hover:bg-stone-700 transition-all"
                       >
                         {s}
                       </motion.button>
@@ -404,7 +378,7 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({
                     whileHover={{ scale: 1.02, x: 5 }}
                     whileTap={{ scale: 0.98 }}
                     onClick={() => handleSend(q)} 
-                    className="p-5 text-left bg-white border-b-4 border-r-4 border-stone-200 rounded-2xl hover:border-green-500 hover:text-green-800 transition-all font-bold text-stone-600 shadow-sm"
+                    className="p-5 text-left bg-white dark:bg-stone-900 border-b-4 border-r-4 border-stone-200 dark:border-stone-800 rounded-2xl hover:border-green-500 hover:text-green-800 dark:hover:border-green-500 dark:hover:text-green-300 transition-all font-bold text-stone-600 dark:text-stone-300 shadow-sm"
                   >
                     {q}
                   </motion.button>
@@ -423,7 +397,7 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({
                 <div className={`max-w-[85%] md:max-w-[70%] rounded-[32px] p-6 shadow-xl relative card-3d ${
                   m.role === 'user' 
                   ? 'bg-green-700 text-white shadow-green-900/10' 
-                  : 'bg-white border border-stone-100 shadow-stone-200/50'
+                  : 'bg-white dark:bg-stone-900 text-stone-850 dark:text-stone-100 border border-stone-100 dark:border-stone-800 shadow-stone-200/50 dark:shadow-none'
                 }`}>
                   {m.image && (
                     <div className="rounded-2xl overflow-hidden mb-4 shadow-inner ring-4 ring-black/5">
@@ -431,15 +405,15 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({
                     </div>
                   )}
                   
-                  <div className="whitespace-pre-wrap leading-relaxed font-medium chat-content">
+                  <div className="whitespace-pre-wrap leading-relaxed font-medium chat-content text-sm">
                     {m.text}
                   </div>
 
                   {m.role === 'model' && (
-                    <div className="mt-4 flex flex-wrap gap-2 pt-4 border-t border-stone-50">
+                    <div className="mt-4 flex flex-wrap gap-2 pt-4 border-t border-stone-50 dark:border-stone-800">
                       <button 
                         onClick={() => handleSpeak(m.text)}
-                        className="p-3 bg-green-50 text-green-700 rounded-2xl hover:bg-green-100 transition-all flex items-center gap-2 text-[10px] font-black uppercase tracking-widest border border-green-100"
+                        className="p-3 bg-green-50 text-green-700 dark:bg-green-950/40 dark:text-green-300 rounded-2xl hover:bg-green-100 dark:hover:bg-green-950/60 transition-all flex items-center gap-2 text-[10px] font-black uppercase tracking-widest border border-green-100 dark:border-green-900/40 cursor-pointer"
                       >
                         <SpeakerWaveIcon className="w-5 h-5" /> Repete Voice Help
                       </button>
@@ -447,7 +421,7 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({
                       {m.pdfUrl && (
                         <button 
                           onClick={() => window.open(`https://www.google.com/search?q=${encodeURIComponent(m.pdfUrl! + ' agricultural guide pdf')}`, '_blank')}
-                          className="p-3 bg-blue-50 text-blue-700 rounded-2xl hover:bg-blue-100 transition-all flex items-center gap-2 text-[10px] font-black uppercase tracking-widest border border-blue-100"
+                          className="p-3 bg-blue-50 text-blue-700 dark:bg-blue-950/40 dark:text-blue-300 rounded-2xl hover:bg-blue-100 dark:hover:bg-blue-950/60 transition-all flex items-center gap-2 text-[10px] font-black uppercase tracking-widest border border-blue-100 dark:border-blue-900/40 cursor-pointer"
                         >
                           <CheckBadgeIcon className="w-5 h-5" /> 📄 PDF Guide: {m.pdfUrl}
                         </button>
@@ -456,7 +430,7 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({
                       {m.videoPrompt && (
                         <button 
                           onClick={() => handleVideoGeneration(m.videoPrompt!)}
-                          className="p-3 bg-red-50 text-red-700 rounded-2xl hover:bg-red-100 transition-all flex items-center gap-2 text-[10px] font-black uppercase tracking-widest border border-red-100"
+                          className="p-3 bg-red-50 text-red-700 dark:bg-red-950/40 dark:text-red-300 rounded-2xl hover:bg-red-100 dark:hover:bg-red-950/60 transition-all flex items-center gap-2 text-[10px] font-black uppercase tracking-widest border border-red-100 dark:border-red-900/40 cursor-pointer"
                         >
                           <VideoCameraIcon className="w-5 h-5" /> 🎥 Generate Video Guide
                         </button>
@@ -465,7 +439,7 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({
                       {m.moreInfo && (
                         <button 
                           onClick={() => handleSend(`More information about ${m.moreInfo}`)}
-                          className="p-3 bg-orange-50 text-orange-700 rounded-2xl hover:bg-orange-100 transition-all flex items-center gap-2 text-[10px] font-black uppercase tracking-widest border border-orange-100"
+                          className="p-3 bg-orange-50 text-orange-700 dark:bg-orange-950/40 dark:text-orange-300 rounded-2xl hover:bg-orange-100 dark:hover:bg-orange-950/60 transition-all flex items-center gap-2 text-[10px] font-black uppercase tracking-widest border border-orange-100 dark:border-orange-900/40 cursor-pointer"
                         >
                           <SparklesIcon className="w-5 h-5" /> ℹ️ More info: {m.moreInfo}
                         </button>
@@ -615,7 +589,7 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({
       <div className="relative mt-auto pt-1">
         <motion.div 
           layout
-          className="bg-white p-2 rounded-[24px] sm:rounded-[32px] shadow-2xl border border-stone-200 relative overflow-hidden"
+          className="bg-white dark:bg-stone-900 p-2 rounded-[24px] sm:rounded-[32px] shadow-2xl border border-stone-200 dark:border-stone-800 relative overflow-hidden"
         >
           <div className="flex items-center gap-0 sm:gap-1">
             <input 
@@ -634,14 +608,14 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({
             />
             <button 
               onClick={() => fileInputRef.current?.click()}
-              className="p-3 sm:p-4 text-stone-500 hover:text-green-700 hover:bg-green-50 rounded-full transition-all shrink-0"
+              className="p-3 sm:p-4 text-stone-500 hover:text-green-700 hover:bg-green-50 dark:hover:bg-green-950/40 rounded-full transition-all shrink-0"
             >
               <PhotoIcon className="w-6 h-6 sm:w-7 sm:h-7" />
             </button>
 
             <button 
               onClick={toggleListening}
-              className={`p-3 sm:p-4 rounded-full transition-all shrink-0 ${isListening ? 'bg-red-100 text-red-600 animate-pulse' : 'text-stone-500 hover:text-green-700 hover:bg-green-50'}`}
+              className={`p-3 sm:p-4 rounded-full transition-all shrink-0 ${isListening ? 'bg-red-100 text-red-600 animate-pulse' : 'text-stone-500 hover:text-green-700 hover:bg-green-50 dark:hover:bg-green-950/40'}`}
             >
               <MicrophoneIcon className="w-6 h-6 sm:w-7 sm:h-7" />
             </button>
@@ -653,7 +627,7 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({
                     initial={{ scale: 0, y: 20 }}
                     animate={{ scale: 1, y: 0 }}
                     exit={{ scale: 0, y: 20 }}
-                    className="absolute -top-24 left-0 bg-white p-1.5 rounded-xl shadow-2xl border-2 border-green-500 z-50"
+                    className="absolute -top-24 left-0 bg-white dark:bg-stone-900 p-1.5 rounded-xl shadow-2xl border-2 border-green-500 z-50"
                   >
                     <img src={selectedImage} alt="Preview" className="h-14 w-14 sm:h-16 sm:w-16 object-cover rounded-lg shadow-inner" />
                     <button 
@@ -671,7 +645,7 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({
                 onChange={(e) => setInput(e.target.value)}
                 onKeyDown={(e) => e.key === 'Enter' && handleSend()}
                 placeholder="Ask your agricultural guru..."
-                className="w-full bg-transparent p-3 sm:p-4 outline-none text-stone-800 placeholder:text-stone-400 font-bold text-sm sm:text-base md:text-lg"
+                className="w-full bg-transparent p-3 sm:p-4 outline-none text-stone-800 dark:text-stone-100 placeholder:text-stone-400 font-bold text-sm sm:text-base md:text-lg"
               />
             </div>
 
@@ -684,23 +658,6 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({
             </button>
           </div>
         </motion.div>
-        
-        {/* Quick Actions - Exact Diagram Style Match */}
-        <div className="flex items-center justify-center gap-4 mt-6 mb-2">
-          <button 
-            onClick={() => handleSend("Latest agricultural government schemes in India")}
-            className="px-6 py-3 bg-white text-stone-900 rounded-lg text-[11px] font-black uppercase tracking-widest border-2 border-stone-900 hover:bg-stone-50 transition-all active:scale-95 shadow-[4px_4px_0px_0px_rgba(28,25,23,1)]"
-          >
-            Govt Scheme
-          </button>
-          
-          <button 
-            onClick={() => handleSend("Current mandi market rates near me")}
-            className="px-8 py-3 bg-white text-stone-900 rounded-full text-[11px] font-black uppercase tracking-widest border-2 border-stone-800 hover:bg-stone-50 transition-all active:scale-95 shadow-lg"
-          >
-            Mandi Rate
-          </button>
-        </div>
       </div>
       {/* Video Generation UI Overlay */}
       <AnimatePresence>

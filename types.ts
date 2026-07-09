@@ -8,6 +8,16 @@ export interface User {
   sessionId?: string;
 }
 
+export interface AppHistoryEntry {
+  id: string;
+  crop: string;
+  type: 'fertilizer' | 'pesticide';
+  name: string;
+  date: string;
+  dosage: string;
+  notes?: string;
+}
+
 export interface FarmerProfile {
   language: string;
   lastSearches?: string[];
@@ -26,6 +36,7 @@ export interface FarmerProfile {
     zinc: string;
     soilType: string;
   };
+  appHistory?: AppHistoryEntry[];
 }
 
 export interface ChatMessage {
