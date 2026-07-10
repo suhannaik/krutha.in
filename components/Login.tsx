@@ -325,16 +325,6 @@ const Login: React.FC<LoginProps> = ({ onLogin }) => {
             exit={{ opacity: 0, y: -10 }}
             className="space-y-4"
           >
-            {window.self !== window.top && (
-              <div className="p-4 bg-amber-50 rounded-2xl border border-amber-200 text-amber-800 text-[11px] font-medium leading-relaxed flex items-start gap-3 shadow-xs">
-                <span className="text-amber-500 shrink-0 text-sm mt-0.5">⚠️</span>
-                <div>
-                  <strong className="font-bold text-amber-900 block mb-0.5">Preview Iframe Detected</strong>
-                  Browsers often block Google login popups inside preview panels. If Google sign-in fails or is slow, please click the dark button below to login instantly with a <strong className="font-bold underline text-amber-900">Demo Account</strong>!
-                </div>
-              </div>
-            )}
-
             <button 
               onClick={handleGoogleLogin}
               disabled={isLoading}
@@ -424,28 +414,6 @@ const Login: React.FC<LoginProps> = ({ onLogin }) => {
           <div className="text-left text-red-700 text-xs font-semibold leading-relaxed whitespace-pre-wrap">
             {error}
           </div>
-          
-          <button 
-            onClick={handleDemoLogin}
-            className="w-full p-3 bg-green-700 text-white rounded-xl text-xs font-black uppercase tracking-widest hover:bg-green-800 transition-all shadow-sm flex items-center justify-center gap-2"
-          >
-            <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2.5">
-              <path strokeLinecap="round" strokeLinejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z" />
-            </svg>
-            Bypass & Use Demo Account
-          </button>
-
-          {error.includes('Demo Mode') && (
-            <button 
-              onClick={() => {
-                setIsDemoMode(true);
-                setError('');
-              }}
-              className="w-full p-2 bg-white border border-red-200 text-red-600 rounded-xl text-[10px] font-black uppercase tracking-widest hover:bg-red-600 hover:text-white transition-all"
-            >
-              Activate Demo Mode
-            </button>
-          )}
         </div>
       )}
       </div>

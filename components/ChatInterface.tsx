@@ -346,26 +346,6 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({
                 <p className="max-w-md mx-auto text-stone-500 dark:text-stone-400 font-medium">Get real-time Mandi rates and expert crop advice.</p>
               </div>
 
-              {/* Search History */}
-              {profile.lastSearches && profile.lastSearches.length > 0 && (
-                <div className="w-full max-w-2xl text-left space-y-4">
-                  <h3 className="text-[10px] font-black uppercase tracking-[0.2em] text-stone-400 dark:text-stone-500 ml-4">Search History</h3>
-                  <div className="flex flex-wrap gap-2 px-2">
-                    {profile.lastSearches.map((s, i) => (
-                      <motion.button
-                        key={i}
-                        whileHover={{ scale: 1.05 }}
-                        whileTap={{ scale: 0.95 }}
-                        onClick={() => handleSend(s)}
-                        className="px-4 py-2 bg-stone-100 dark:bg-stone-800 border border-stone-200/50 dark:border-stone-700/50 rounded-xl text-xs font-bold text-stone-600 dark:text-stone-300 hover:bg-stone-200 dark:hover:bg-stone-700 transition-all"
-                      >
-                        {s}
-                      </motion.button>
-                    ))}
-                  </div>
-                </div>
-              )}
-
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4 w-full max-w-2xl px-4">
                 {[
                   "Today's APMC rate for Wheat in MP?",

@@ -74,6 +74,16 @@ export interface AdminStats {
   activeAds: number;
   totalNotifications: number;
   systemHealth?: 'optimal' | 'degraded' | 'down';
+  dailyUsers?: number;
+  monthlyUsers?: number;
+  sectionUsage?: Record<string, number>;
+  historicalDAU?: Array<{ date: string; users: number }>;
+  historicalMAU?: Array<{ month: string; users: number }>;
+  userExpectations?: {
+    summary: string;
+    categories: Array<{ name: string; count: number; percentage: number }>;
+    recommendations: string[];
+  };
 }
 
 export interface AdminUser extends User {

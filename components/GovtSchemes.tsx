@@ -11,7 +11,8 @@ import {
   ArrowRightIcon,
   AcademicCapIcon,
   CurrencyRupeeIcon,
-  GlobeAltIcon
+  GlobeAltIcon,
+  CameraIcon
 } from '@heroicons/react/24/outline';
 import { FarmerProfile } from '../types';
 import { BottomNavigation } from './BottomNavigation';
@@ -237,6 +238,47 @@ export const GovtSchemes: React.FC<GovtSchemesProps> = ({
 
   // Speech Recognition state
   const [isListening, setIsListening] = useState(false);
+
+  // Scheme Document/Photo Upload state
+  const [schemeImage, setSchemeImage] = useState<string | null>(null);
+  const [isAnalyzingImage, setIsAnalyzingImage] = useState(false);
+  const imageInputRef = React.useRef<HTMLInputElement>(null);
+
+  const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    
+    setIsAnalyzingImage(true);
+    setAiResponse(null);
+    const reader = new FileReader();
+    reader.onloadend = async () => {
+      const base64String = reader.result as string;
+      setSchemeImage(base64String);
+      
+      try {
+        const res = await fetch('/api/ai/chat', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            query: "Analyze this image/document scan of a government document, certificate, or farming asset. Tell me which central or state agricultural schemes are applicable to this, how to register, and what benefits the farmer can receive.",
+            image: base64String,
+            profile,
+          })
+        });
+        if (res.ok) {
+          const data = await res.json();
+          setAiResponse(data.text);
+        } else {
+          setAiResponse("Could not analyze the document. Please ensure it is a clear picture of a scheme leaflet or farm certificate.");
+        }
+      } catch (err) {
+        setAiResponse("Connection error while analyzing document. Please try again.");
+      } finally {
+        setIsAnalyzingImage(false);
+      }
+    };
+    reader.readAsDataURL(file);
+  };
 
   // Speech recognition setup (native web speech)
   const handleVoiceSearch = () => {
@@ -464,6 +506,37 @@ export const GovtSchemes: React.FC<GovtSchemesProps> = ({
             className="flex-1 bg-transparent py-3 sm:py-4 px-2 text-stone-800 dark:text-stone-100 placeholder:text-stone-400 dark:placeholder:text-stone-500 outline-none font-bold text-sm sm:text-base"
           />
 
+          {/* Hidden File Input for Scheme/Document Scan */}
+          <input 
+            type="file"
+            ref={imageInputRef}
+            onChange={handleImageUpload}
+            className="hidden"
+            accept="image/*"
+          />
+
+          {/* Thumbnail preview of scanned scheme document */}
+          {schemeImage && (
+            <div className="relative shrink-0 flex items-center bg-stone-100 dark:bg-stone-800 p-1 rounded-lg border border-stone-200 dark:border-stone-700">
+              <img src={schemeImage} alt="Scanned Document" className="h-10 w-10 object-cover rounded shadow-inner" />
+              <button 
+                onClick={() => setSchemeImage(null)}
+                className="absolute -top-1.5 -right-1.5 bg-red-500 text-white rounded-full w-4 h-4 flex items-center justify-center text-[10px] font-black shadow-md cursor-pointer"
+              >
+                ×
+              </button>
+            </div>
+          )}
+
+          {/* Camera Scan Trigger button */}
+          <button
+            onClick={() => imageInputRef.current?.click()}
+            className="p-2 text-stone-400 hover:text-green-700 hover:bg-stone-100 dark:hover:bg-stone-800 rounded-full transition-colors shrink-0"
+            title="Scan government scheme leaflet/certificate"
+          >
+            <CameraIcon className="w-6 h-6" />
+          </button>
+
           {/* Voice Search (Mic Icon) matching Sketch 2 */}
           <button
             onClick={handleVoiceSearch}
@@ -476,10 +549,10 @@ export const GovtSchemes: React.FC<GovtSchemesProps> = ({
           {/* Search Trigger (Send icon) matching Sketch 2 */}
           <button 
             onClick={() => handleAISearch(searchQuery)}
-            disabled={aiLoading}
+            disabled={aiLoading || isAnalyzingImage}
             className="w-10 h-10 sm:w-11 sm:h-11 bg-stone-950 dark:bg-green-700 text-white rounded-full flex items-center justify-center hover:bg-stone-800 active:scale-95 transition-transform shrink-0"
           >
-            {aiLoading ? (
+            {aiLoading || isAnalyzingImage ? (
               <div className="w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin" />
             ) : (
               <ArrowRightIcon className="w-5 h-5" />

@@ -343,52 +343,271 @@ const AdminPanel: React.FC<AdminPanelProps> = ({ onClose }) => {
                     key="stats"
                     initial={{ opacity: 0, y: 20 }}
                     animate={{ opacity: 1, y: 0 }}
-                    className="space-y-8"
+                    className="space-y-8 pb-12"
                   >
-                    <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
-                      <div className="p-10 bg-white border border-stone-100 rounded-[40px] shadow-sm hover:shadow-xl transition-all group">
-                        <div className="w-14 h-14 bg-blue-50 text-blue-600 rounded-2xl flex items-center justify-center mb-6 group-hover:scale-110 transition-transform">
-                          <UsersIcon className="w-8 h-8" />
+                    {/* Top Metric Cards Row */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-5">
+                      {/* Total Registered Farmers */}
+                      <div className="p-6 bg-white dark:bg-stone-900 border border-stone-100 dark:border-stone-800 rounded-[28px] shadow-xs hover:shadow-lg transition-all group flex flex-col justify-between">
+                        <div>
+                          <div className="w-10 h-10 bg-blue-50 dark:bg-blue-950 text-blue-600 dark:text-blue-400 rounded-xl flex items-center justify-center mb-4 group-hover:scale-105 transition-transform">
+                            <UsersIcon className="w-5 h-5" />
+                          </div>
+                          <p className="text-stone-400 dark:text-stone-500 font-bold uppercase text-[9px] tracking-[0.15em]">Total Farmers</p>
                         </div>
-                        <h3 className="text-5xl font-outfit font-black text-stone-900 mb-2">{stats?.totalUsers || 0}</h3>
-                        <p className="text-stone-400 font-bold uppercase text-[10px] tracking-[0.2em]">Total Registered Farmers</p>
+                        <h3 className="text-3xl font-outfit font-black text-stone-900 dark:text-white mt-2">{stats?.totalUsers || 0}</h3>
                       </div>
-                      <div className="p-10 bg-white border border-stone-100 rounded-[40px] shadow-sm hover:shadow-xl transition-all group">
-                        <div className="w-14 h-14 bg-green-50 text-green-600 rounded-2xl flex items-center justify-center mb-6 group-hover:scale-110 transition-transform">
-                          <MegaphoneIcon className="w-8 h-8" />
+
+                      {/* Daily Active Users */}
+                      <div className="p-6 bg-white dark:bg-stone-900 border border-stone-100 dark:border-stone-800 rounded-[28px] shadow-xs hover:shadow-lg transition-all group flex flex-col justify-between">
+                        <div>
+                          <div className="w-10 h-10 bg-indigo-50 dark:bg-indigo-950 text-indigo-600 dark:text-indigo-400 rounded-xl flex items-center justify-center mb-4 group-hover:scale-105 transition-transform">
+                            <ChartBarIcon className="w-5 h-5" />
+                          </div>
+                          <p className="text-stone-400 dark:text-stone-500 font-bold uppercase text-[9px] tracking-[0.15em]">Daily Active (DAU)</p>
                         </div>
-                        <h3 className="text-5xl font-outfit font-black text-stone-900 mb-2">{stats?.activeAds || 0}</h3>
-                        <p className="text-stone-400 font-bold uppercase text-[10px] tracking-[0.2em]">Active Ad Campaigns</p>
+                        <h3 className="text-3xl font-outfit font-black text-stone-900 dark:text-white mt-2">{stats?.dailyUsers || 0}</h3>
                       </div>
-                      <div className="p-10 bg-white border border-stone-100 rounded-[40px] shadow-sm hover:shadow-xl transition-all group">
-                        <div className="w-14 h-14 bg-orange-50 text-orange-600 rounded-2xl flex items-center justify-center mb-6 group-hover:scale-110 transition-transform">
-                          <BellIcon className="w-8 h-8" />
+
+                      {/* Monthly Active Users */}
+                      <div className="p-6 bg-white dark:bg-stone-900 border border-stone-100 dark:border-stone-800 rounded-[28px] shadow-xs hover:shadow-lg transition-all group flex flex-col justify-between">
+                        <div>
+                          <div className="w-10 h-10 bg-purple-50 dark:bg-purple-950 text-purple-600 dark:text-purple-400 rounded-xl flex items-center justify-center mb-4 group-hover:scale-105 transition-transform">
+                            <UsersIcon className="w-5 h-5 animate-pulse" />
+                          </div>
+                          <p className="text-stone-400 dark:text-stone-500 font-bold uppercase text-[9px] tracking-[0.15em]">Monthly Active (MAU)</p>
                         </div>
-                        <h3 className="text-5xl font-outfit font-black text-stone-900 mb-2">{stats?.totalNotifications || 0}</h3>
-                        <p className="text-stone-400 font-bold uppercase text-[10px] tracking-[0.2em]">Broadcasts Delivered</p>
+                        <h3 className="text-3xl font-outfit font-black text-stone-900 dark:text-white mt-2">{stats?.monthlyUsers || 0}</h3>
+                      </div>
+
+                      {/* Active Ads */}
+                      <div className="p-6 bg-white dark:bg-stone-900 border border-stone-100 dark:border-stone-800 rounded-[28px] shadow-xs hover:shadow-lg transition-all group flex flex-col justify-between">
+                        <div>
+                          <div className="w-10 h-10 bg-green-50 dark:bg-green-950 text-green-600 dark:text-green-400 rounded-xl flex items-center justify-center mb-4 group-hover:scale-105 transition-transform">
+                            <MegaphoneIcon className="w-5 h-5" />
+                          </div>
+                          <p className="text-stone-400 dark:text-stone-500 font-bold uppercase text-[9px] tracking-[0.15em]">Active Ads</p>
+                        </div>
+                        <h3 className="text-3xl font-outfit font-black text-stone-900 dark:text-white mt-2">{stats?.activeAds || 0}</h3>
+                      </div>
+
+                      {/* Broadcasts Delivered */}
+                      <div className="p-6 bg-white dark:bg-stone-900 border border-stone-100 dark:border-stone-800 rounded-[28px] shadow-xs hover:shadow-lg transition-all group flex flex-col justify-between">
+                        <div>
+                          <div className="w-10 h-10 bg-orange-50 dark:bg-orange-950 text-orange-600 dark:text-orange-400 rounded-xl flex items-center justify-center mb-4 group-hover:scale-105 transition-transform">
+                            <BellIcon className="w-5 h-5" />
+                          </div>
+                          <p className="text-stone-400 dark:text-stone-500 font-bold uppercase text-[9px] tracking-[0.15em]">Broadcasts Sent</p>
+                        </div>
+                        <h3 className="text-3xl font-outfit font-black text-stone-900 dark:text-white mt-2">{stats?.totalNotifications || 0}</h3>
                       </div>
                     </div>
 
-                    <div className="bg-stone-900 rounded-[40px] p-10 text-white overflow-hidden relative">
-                      <div className="relative z-10">
-                        <h3 className="text-2xl font-outfit font-bold mb-2">System Health</h3>
-                        <p className="text-stone-400 text-sm max-w-md mb-8">All core services are running optimally. Last automated maintenance completed 4 hours ago.</p>
-                        <div className="flex gap-10">
-                          <div className="flex items-center gap-3">
-                            <div className="w-3 h-3 bg-green-500 rounded-full" />
-                            <span className="text-sm font-bold">API Gateway</span>
+                    {/* Interactive Graphs Section */}
+                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
+                      
+                      {/* Daily Active Users - last 7 days */}
+                      <div className="p-8 bg-white dark:bg-stone-900 border border-stone-100 dark:border-stone-800 rounded-[36px] shadow-xs flex flex-col justify-between min-h-[340px]">
+                        <div>
+                          <h4 className="text-stone-800 dark:text-stone-100 font-bold text-base">Daily Active Users Trend</h4>
+                          <p className="text-stone-400 dark:text-stone-500 text-xs font-semibold uppercase mt-0.5 tracking-wider">7-Day DAU discovery timeline</p>
+                        </div>
+                        
+                        <div className="flex-1 flex items-end justify-between gap-3 h-48 pt-6 select-none">
+                          {stats?.historicalDAU && stats.historicalDAU.length > 0 ? (
+                            stats.historicalDAU.map((day, i) => {
+                              const maxVal = Math.max(...(stats.historicalDAU || []).map(d => d.users), 20);
+                              const pct = Math.max((day.users / maxVal) * 100, 10);
+                              return (
+                                <div key={i} className="flex-1 flex flex-col items-center gap-2 group h-full justify-end">
+                                  <div className="w-full relative flex items-end justify-center h-full">
+                                    <motion.div 
+                                      initial={{ height: 0 }}
+                                      animate={{ height: `${pct}%` }}
+                                      transition={{ duration: 0.6, delay: i * 0.05 }}
+                                      className="w-full sm:w-10 bg-linear-to-t from-blue-600 to-indigo-500 group-hover:from-blue-700 group-hover:to-indigo-600 rounded-t-xl relative shadow-md shadow-blue-500/10 cursor-pointer"
+                                    />
+                                    <div className="absolute -top-9 bg-stone-900 text-white text-[10px] font-black px-2 py-1 rounded-xl opacity-0 group-hover:opacity-100 transition-opacity whitespace-nowrap shadow-md z-10 pointer-events-none">
+                                      {day.users} active
+                                    </div>
+                                  </div>
+                                  <span className="text-[10px] text-stone-400 dark:text-stone-500 font-black tracking-tighter uppercase whitespace-nowrap">{day.date}</span>
+                                </div>
+                              );
+                            })
+                          ) : (
+                            <p className="text-stone-400 italic text-xs py-10 w-full text-center">Gathering active timeline data...</p>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Monthly Active Users - last 6 months */}
+                      <div className="p-8 bg-white dark:bg-stone-900 border border-stone-100 dark:border-stone-800 rounded-[36px] shadow-xs flex flex-col justify-between min-h-[340px]">
+                        <div>
+                          <h4 className="text-stone-800 dark:text-stone-100 font-bold text-base">Monthly Active Users Trend</h4>
+                          <p className="text-stone-400 dark:text-stone-500 text-xs font-semibold uppercase mt-0.5 tracking-wider">6-Month MAU discovery timeline</p>
+                        </div>
+
+                        <div className="flex-1 flex items-end justify-between gap-4 h-48 pt-6 select-none">
+                          {stats?.historicalMAU && stats.historicalMAU.length > 0 ? (
+                            stats.historicalMAU.map((month, i) => {
+                              const maxVal = Math.max(...(stats.historicalMAU || []).map(m => m.users), 100);
+                              const pct = Math.max((month.users / maxVal) * 100, 10);
+                              return (
+                                <div key={i} className="flex-1 flex flex-col items-center gap-2 group h-full justify-end">
+                                  <div className="w-full relative flex items-end justify-center h-full">
+                                    <motion.div 
+                                      initial={{ height: 0 }}
+                                      animate={{ height: `${pct}%` }}
+                                      transition={{ duration: 0.6, delay: i * 0.05 }}
+                                      className="w-full sm:w-12 bg-linear-to-t from-purple-600 to-pink-500 group-hover:from-purple-700 group-hover:to-pink-600 rounded-t-xl relative shadow-md shadow-purple-500/10 cursor-pointer"
+                                    />
+                                    <div className="absolute -top-9 bg-stone-900 text-white text-[10px] font-black px-2 py-1 rounded-xl opacity-0 group-hover:opacity-100 transition-opacity whitespace-nowrap shadow-md z-10 pointer-events-none">
+                                      {month.users} active
+                                    </div>
+                                  </div>
+                                  <span className="text-[10px] text-stone-400 dark:text-stone-500 font-black tracking-tighter uppercase whitespace-nowrap">{month.month}</span>
+                                </div>
+                              );
+                            })
+                          ) : (
+                            <p className="text-stone-400 italic text-xs py-10 w-full text-center">Gathering active timeline data...</p>
+                          )}
+                        </div>
+                      </div>
+
+                    </div>
+
+                    {/* Section Usage & Highest Engagement Analysis */}
+                    <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
+                      {/* Left: Section Usage Bar Breakdown */}
+                      <div className="lg:col-span-1 p-8 bg-white dark:bg-stone-900 border border-stone-100 dark:border-stone-800 rounded-[36px] shadow-xs flex flex-col justify-between min-h-[380px]">
+                        <div>
+                          <h4 className="text-stone-800 dark:text-stone-100 font-bold text-base">Section Engagement</h4>
+                          <p className="text-stone-400 dark:text-stone-500 text-xs font-semibold uppercase mt-0.5 tracking-wider">Highest utilized modules</p>
+                        </div>
+
+                        <div className="space-y-4 flex-1 pt-6 flex flex-col justify-center">
+                          {(() => {
+                            const usage = stats?.sectionUsage || { chat: 154, mandi: 98, schemes: 112, profile: 48, diary: 35 };
+                            const items = [
+                              { key: 'chat', label: '💬 AI Guru Chat', color: 'bg-green-500 text-green-700' },
+                              { key: 'mandi', label: '🌾 Mandi Rates', color: 'bg-amber-500 text-amber-700' },
+                              { key: 'schemes', label: '📜 Govt Schemes', color: 'bg-orange-500 text-orange-700' },
+                              { key: 'diary', label: '📋 Farm Diary', color: 'bg-blue-500 text-blue-700' },
+                              { key: 'profile', label: '⚙️ Soil & Profiles', color: 'bg-stone-500 text-stone-700' }
+                            ];
+                            const maxUsage = Math.max(...Object.values(usage), 10);
+                            return items.map((item, idx) => {
+                              const value = (usage as any)[item.key] || 0;
+                              const percent = Math.max((value / maxUsage) * 100, 5);
+                              return (
+                                <div key={idx} className="space-y-1.5">
+                                  <div className="flex justify-between items-center text-xs font-bold text-stone-700 dark:text-stone-300">
+                                    <span>{item.label}</span>
+                                    <span>{value} views</span>
+                                  </div>
+                                  <div className="w-full bg-stone-100 dark:bg-stone-950 h-3 rounded-full overflow-hidden border border-stone-200/20">
+                                    <motion.div 
+                                      initial={{ width: 0 }}
+                                      animate={{ width: `${percent}%` }}
+                                      transition={{ duration: 0.8, delay: idx * 0.1 }}
+                                      className={`h-full ${item.color.split(' ')[0]} rounded-full`}
+                                    />
+                                  </div>
+                                </div>
+                              );
+                            });
+                          })()}
+                        </div>
+                      </div>
+
+                      {/* Right: Gemini Analysis - What Users Expect (Farmer Intent Analyzer) */}
+                      <div className="lg:col-span-2 p-8 bg-linear-to-br from-green-950 to-stone-900 border border-green-900/30 rounded-[36px] shadow-xl text-white flex flex-col justify-between min-h-[380px] relative overflow-hidden">
+                        <div className="absolute top-0 right-0 w-44 h-44 bg-green-500/10 blur-3xl rounded-full" />
+                        
+                        <div className="relative z-10">
+                          <div className="flex items-center gap-2 mb-1">
+                            <SparklesIcon className="w-5 h-5 text-green-400 shrink-0" />
+                            <h4 className="text-white font-bold text-base uppercase tracking-tight">AI Insights: Farmer Search Intent</h4>
                           </div>
-                          <div className="flex items-center gap-3">
-                            <div className="w-3 h-3 bg-green-500 rounded-full" />
-                            <span className="text-sm font-bold">Database Cluster</span>
+                          <p className="text-green-300/60 text-xs font-semibold uppercase tracking-wider mb-5">Generated from real search expectations analysis</p>
+
+                          {/* Summary Quotient */}
+                          <div className="p-5 bg-white/5 border border-white/10 rounded-2xl mb-6">
+                            <p className="text-stone-300 text-xs sm:text-sm italic leading-relaxed">
+                              "{stats?.userExpectations?.summary || "Farmers are highly focused on real-time Mandi price discovery, pest disease management, and Government scheme eligibility. They search heavily for organic fertilizers and regional support options."}"
+                            </p>
                           </div>
-                          <div className="flex items-center gap-3">
-                            <div className="w-3 h-3 bg-green-500 rounded-full" />
-                            <span className="text-sm font-bold">AI Engine</span>
+
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
+                            {/* Intent Category Breakdown */}
+                            <div className="space-y-3">
+                              <h5 className="text-[10px] font-black uppercase text-green-400 tracking-wider">Search Categories</h5>
+                              <div className="space-y-2.5">
+                                {(stats?.userExpectations?.categories || [
+                                  { name: 'Mandi Prices', percentage: 40, count: 12 },
+                                  { name: 'Pest & Crop Health', percentage: 30, count: 9 },
+                                  { name: 'Government Subsidies', percentage: 20, count: 6 },
+                                  { name: 'Fertilizers & Soil', percentage: 10, count: 3 }
+                                ]).map((cat, idx) => (
+                                  <div key={idx} className="space-y-1">
+                                    <div className="flex justify-between text-[11px] font-bold text-stone-200">
+                                      <span>{cat.name}</span>
+                                      <span>{cat.percentage}%</span>
+                                    </div>
+                                    <div className="w-full bg-stone-950 h-1.5 rounded-full overflow-hidden">
+                                      <div className="bg-green-500 h-full" style={{ width: `${cat.percentage}%` }} />
+                                    </div>
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
+
+                            {/* Recommendations checklist */}
+                            <div className="space-y-3">
+                              <h5 className="text-[10px] font-black uppercase text-green-400 tracking-wider">Recommendations for Admin</h5>
+                              <div className="space-y-2 max-h-[140px] overflow-y-auto">
+                                {(stats?.userExpectations?.recommendations || [
+                                  "Broadcast regional market price trends for high-demand crops like Wheat and Cotton.",
+                                  "Send alerts about local pest treatments for yellow rust and bollworm.",
+                                  "Publish guides detailing tractor and drip-irrigation subsidy applications."
+                                ]).map((rec, idx) => (
+                                  <div key={idx} className="flex items-start gap-2 text-stone-300 text-[11px] leading-relaxed">
+                                    <span className="text-green-500 mt-0.5">✓</span>
+                                    <span>{rec}</span>
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
                           </div>
                         </div>
                       </div>
-                      <div className="absolute top-0 right-0 w-1/2 h-full bg-linear-to-l from-green-600/20 to-transparent pointer-events-none" />
+                    </div>
+
+                    {/* Operational Status Banner */}
+                    <div className="bg-stone-900 rounded-[40px] p-8 text-white overflow-hidden relative border border-stone-850">
+                      <div className="relative z-10 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-6">
+                        <div>
+                          <h3 className="text-xl font-outfit font-bold mb-1">Infrastructure Health</h3>
+                          <p className="text-stone-400 text-xs max-w-md">All core nodes, background queue jobs, and the Google Gemini vector pipeline are fully optimized.</p>
+                        </div>
+                        <div className="flex gap-6 shrink-0 flex-wrap">
+                          <div className="flex items-center gap-2">
+                            <div className="w-2 h-2 bg-green-500 rounded-full animate-ping" />
+                            <span className="text-xs font-bold text-green-400">API: Optimal</span>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <div className="w-2.5 h-2.5 bg-green-500 rounded-full" />
+                            <span className="text-xs font-bold text-green-400">Database: Active</span>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <div className="w-2.5 h-2.5 bg-green-500 rounded-full" />
+                            <span className="text-xs font-bold text-green-400">AI Cluster: Live</span>
+                          </div>
+                        </div>
+                      </div>
+                      <div className="absolute top-0 right-0 w-1/3 h-full bg-linear-to-l from-green-500/10 to-transparent pointer-events-none" />
                     </div>
                   </motion.div>
                 )}

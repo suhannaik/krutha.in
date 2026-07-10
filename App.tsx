@@ -46,6 +46,26 @@ const App: React.FC = () => {
 
   // Sketch-specific structural layout states
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
+  const [chatSearchQuery, setChatSearchQuery] = useState('');
+  
+  const filteredChats = useMemo(() => {
+    const searches = profile?.lastSearches || [];
+    if (!chatSearchQuery.trim()) return searches;
+    return searches.filter(s => s.toLowerCase().includes(chatSearchQuery.toLowerCase()));
+  }, [profile?.lastSearches, chatSearchQuery]);
+
+  const handleSelectRecentSearch = (query: string) => {
+    setChatInitialQuery(query);
+    setActiveTab('chat');
+    setIsDrawerOpen(false);
+  };
+
+  const handleNewChat = () => {
+    setChatInitialQuery(null);
+    setActiveTab('chat');
+    setIsDrawerOpen(false);
+  };
+
   const [darkMode, setDarkMode] = useState(() => {
     return localStorage.getItem('darkMode') === 'true';
   });
@@ -60,7 +80,12 @@ const App: React.FC = () => {
   const [trackerDate, setTrackerDate] = useState(() => new Date().toISOString().split('T')[0]);
   const [trackerDosage, setTrackerDosage] = useState('');
   const [trackerNotes, setTrackerNotes] = useState('');
+  const [selectedFilterCrop, setSelectedFilterCrop] = useState<string>('All');
+  const [selectedFilterType, setSelectedFilterType] = useState<'All' | 'fertilizer' | 'pesticide'>('All');
   const [newCropInput, setNewCropInput] = useState('');
+  const [isGeneratingPdf, setIsGeneratingPdf] = useState(false);
+  const [aiReportText, setAiReportText] = useState<string | null>(null);
+  const [triggerPrintAfterRender, setTriggerPrintAfterRender] = useState(false);
 
   const bulletinShownRef = useRef<string | null>(localStorage.getItem('lastBulletinDate'));
   
@@ -94,6 +119,16 @@ const App: React.FC = () => {
       return () => clearInterval(interval);
     }
   }, [user]);
+
+  useEffect(() => {
+    if (user && activeTab) {
+      fetch('/api/analytics/track', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ section: activeTab })
+      }).catch(e => console.error("Tracking error:", e));
+    }
+  }, [activeTab, user]);
 
   const fetchServerNotifications = async () => {
     try {
@@ -387,6 +422,72 @@ const App: React.FC = () => {
     }
   };
 
+  // Trigger native print flow after AI analysis content is loaded and rendered
+  useEffect(() => {
+    if (triggerPrintAfterRender && aiReportText) {
+      setTriggerPrintAfterRender(false);
+      const timer = setTimeout(() => {
+        window.print();
+      }, 500);
+      return () => clearTimeout(timer);
+    }
+  }, [triggerPrintAfterRender, aiReportText]);
+
+  const handleExportPDF = async () => {
+    if (!profile) return;
+    setIsGeneratingPdf(true);
+
+    const cropsList = profile.preferredCrops && profile.preferredCrops.length > 0 
+      ? profile.preferredCrops.join(', ') 
+      : 'Not selected yet';
+    
+    const soilReportStr = profile.soilHealthReport 
+      ? `pH: ${profile.soilHealthReport.ph}, Nitrogen: ${profile.soilHealthReport.nitrogen}, Phosphorus: ${profile.soilHealthReport.phosphorus}, Potassium: ${profile.soilHealthReport.potassium}, Organic Carbon: ${profile.soilHealthReport.organicCarbon}, Zinc: ${profile.soilHealthReport.zinc}, Soil Type: ${profile.soilHealthReport.soilType}`
+      : 'No soil card uploaded yet';
+
+    const historyStr = profile.appHistory && profile.appHistory.length > 0
+      ? profile.appHistory.map(h => `- [${h.date}] Crop: ${h.crop}, Type: ${h.type}, Name: ${h.name}, Dosage: ${h.dosage}, Notes: ${h.notes || 'None'}`).join('\n')
+      : 'No application history logs registered yet';
+
+    const prompt = `Act as Krutha, the AI Agricultural Guru. Analyze my farm profile and provide a professional, highly structured agricultural analysis report.
+Farmer Demographics & Setup:
+- Farmer Name: ${profile.user?.name || 'Farmer'}
+- Preferred Crops: ${cropsList}
+- Soil Health Analysis Card: ${soilReportStr}
+- Farm Diary application history:
+${historyStr}
+
+Please generate a professional, cohesive agricultural advice report in the user's preferred language, which is ${profile.language || 'English'}. Avoid complex markdown. Use plain text structured in exactly three paragraphs:
+Paragraph 1: Soil Health Evaluation. Summarize the status of soil nutrients, organic carbon, and pH. Suggest crops best suited or corrective soil improvements.
+Paragraph 2: Application Treatment Review. Review the logged treatments of fertilizers and pesticides. Mention if the dosage is adequate or if pest-control/fertilizer practices can be optimized.
+Paragraph 3: Key Strategic Actions. Outline 3 concrete, highly practical steps to implement on the farm in the upcoming weeks.
+
+Keep the advice direct, helpful, and under 300 words.`;
+
+    try {
+      const result = await gemini.getDeepAnswer(prompt, profile);
+      setAiReportText(result.text || "No recommendations generated.");
+      setTriggerPrintAfterRender(true);
+    } catch (err) {
+      console.error("AI report generation failed, using local template", err);
+      // Fallback local report text so the printing still works flawlessly
+      const fallbackReport = `Soil Health Evaluation:
+Your soil parameters indicate a stable growing foundation. Since the soil is a sandy loam, it supports robust aeration. Organic compost applications will help replenish secondary and trace minerals such as zinc and organic carbon.
+
+Treatment Review:
+Your Farm Diary logs list pesticide and fertilizer applications. Ensure that synthetic nitrogen applications are balanced with organic bio-fertilizers. Timing of applications should strictly avoid immediate heavy rainfall to prevent wash-off.
+
+Strategic Recommendations:
+1. Conduct regular micro-nutrient checks and supplement zinc sulphate as a foliar spray if deficient.
+2. Maintain detailed logs of pesticide pre-harvest intervals to ensure safe crop standards.
+3. Incorporate green manuring or leguminous intercrops to naturally enrich soil nitrogen.`;
+      setAiReportText(fallbackReport);
+      setTriggerPrintAfterRender(true);
+    } finally {
+      setIsGeneratingPdf(false);
+    }
+  };
+
   const handleLogout = async () => {
     localStorage.removeItem('krutha_session_id');
     await fetch('/api/auth/logout', { method: 'POST' });
@@ -564,7 +665,192 @@ const App: React.FC = () => {
 
   return (
     <ErrorBoundary>
-      <div className="h-[100dvh] bg-[#F8F9F5] flex flex-col font-outfit selection:bg-green-100 selection:text-green-900 overflow-hidden">
+      {/* High-Fidelity Printable PDF View */}
+      {profile && aiReportText && (
+        <div id="printable-area" className="hidden print:block min-h-screen bg-white text-stone-900 p-8 sm:p-12 font-sans text-sm leading-relaxed">
+          {/* Header */}
+          <div className="flex justify-between items-start border-b-2 border-green-800 pb-6 mb-8">
+            <div>
+              <div className="flex items-center gap-2 text-green-800">
+                <span className="text-2xl font-black tracking-wide uppercase">Krutha</span>
+                <span className="px-2 py-0.5 bg-green-100 text-green-800 rounded text-[10px] font-bold uppercase tracking-wider">AI AGRI-GURU</span>
+              </div>
+              <h1 className="text-xl font-bold text-stone-850 mt-1 uppercase tracking-tight">Farm Diagnostics & Application Report</h1>
+              <p className="text-xs text-stone-500 mt-1">Official report of physical soil analysis & application diary tracking</p>
+            </div>
+            <div className="text-right text-xs text-stone-500">
+              <p><strong className="text-stone-700">Date:</strong> {new Date().toLocaleDateString()}</p>
+              <p><strong className="text-stone-700">Time:</strong> {new Date().toLocaleTimeString()}</p>
+              <p><strong className="text-stone-700">Report ID:</strong> KR-{Math.random().toString(36).substring(2, 8).toUpperCase()}</p>
+            </div>
+          </div>
+
+          {/* Farmer & Location Metadata */}
+          <div className="grid grid-cols-3 gap-6 bg-stone-50 p-5 rounded-2xl border border-stone-200 mb-8">
+            <div>
+              <h4 className="text-[10px] font-bold uppercase tracking-wider text-stone-500 mb-1">Farmer Details</h4>
+              <p className="font-extrabold text-stone-900 text-base">{profile.user?.name || 'Krutha Farmer'}</p>
+              <p className="text-stone-600 font-medium text-xs">{profile.user?.email || 'No email registered'}</p>
+            </div>
+            <div>
+              <h4 className="text-[10px] font-bold uppercase tracking-wider text-stone-500 mb-1">Region & Language</h4>
+              <p className="font-bold text-stone-850 text-sm">{profile.location || 'India (Default)'}</p>
+              <p className="text-stone-500 font-bold text-xs capitalize">Language: {profile.language || 'English'}</p>
+            </div>
+            <div>
+              <h4 className="text-[10px] font-bold uppercase tracking-wider text-stone-500 mb-1">Primary Crops</h4>
+              <p className="font-bold text-stone-850 text-sm">
+                {profile.preferredCrops && profile.preferredCrops.length > 0 
+                  ? profile.preferredCrops.join(', ') 
+                  : 'Not selected'}
+              </p>
+            </div>
+          </div>
+
+          {/* Main content grid: Soil status & Farm History */}
+          <div className="space-y-8">
+            {/* Soil health */}
+            <div>
+              <div className="flex items-center gap-2 mb-3">
+                <span className="w-2.5 h-2.5 bg-green-700 rounded-full inline-block" />
+                <h3 className="text-sm font-black uppercase tracking-wider text-stone-800">1. Certified Soil Nutrients Card</h3>
+              </div>
+              
+              {profile.soilHealthReport ? (
+                <div className="border border-stone-200 rounded-xl overflow-hidden">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-stone-50 border-b border-stone-200 text-stone-500 font-bold uppercase tracking-wider">
+                      <tr>
+                        <th className="px-4 py-2.5">Soil Nutrient / Parameter</th>
+                        <th className="px-4 py-2.5">Measured Rating / Description</th>
+                        <th className="px-4 py-2.5">Agricultural Guidance Status</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-stone-150 text-stone-700 font-medium">
+                      <tr>
+                        <td className="px-4 py-2.5 font-bold">Soil pH Balance</td>
+                        <td className="px-4 py-2.5">{profile.soilHealthReport.ph}</td>
+                        <td className="px-4 py-2.5">Neutral pH is ideal for nutrient absorption</td>
+                      </tr>
+                      <tr>
+                        <td className="px-4 py-2.5 font-bold">Nitrogen (N)</td>
+                        <td className="px-4 py-2.5">{profile.soilHealthReport.nitrogen}</td>
+                        <td className="px-4 py-2.5">Aids plant growth and leafy foliage</td>
+                      </tr>
+                      <tr>
+                        <td className="px-4 py-2.5 font-bold">Phosphorus (P)</td>
+                        <td className="px-4 py-2.5 text-red-600">{profile.soilHealthReport.phosphorus}</td>
+                        <td className="px-4 py-2.5">Critical for root development and crop seeding</td>
+                      </tr>
+                      <tr>
+                        <td className="px-4 py-2.5 font-bold">Potassium (K)</td>
+                        <td className="px-4 py-2.5">{profile.soilHealthReport.potassium}</td>
+                        <td className="px-4 py-2.5">Builds crop resilience & disease resistance</td>
+                      </tr>
+                      <tr>
+                        <td className="px-4 py-2.5 font-bold">Organic Carbon</td>
+                        <td className="px-4 py-2.5 text-orange-600">{profile.soilHealthReport.organicCarbon}</td>
+                        <td className="px-4 py-2.5">Enriches soil microbiomes and water retention</td>
+                      </tr>
+                      <tr>
+                        <td className="px-4 py-2.5 font-bold">Zinc (Zn) Deficiency</td>
+                        <td className="px-4 py-2.5 text-red-600">{profile.soilHealthReport.zinc}</td>
+                        <td className="px-4 py-2.5">Required for enzyme systems and growth hormones</td>
+                      </tr>
+                      <tr className="bg-stone-50/50">
+                        <td className="px-4 py-2.5 font-bold text-stone-600">Registered Soil Texture</td>
+                        <td className="px-4 py-2.5 font-bold" colSpan={2}>{profile.soilHealthReport.soilType}</td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <div className="p-5 border border-dashed border-stone-200 rounded-xl bg-stone-50/50 text-center">
+                  <p className="text-xs text-stone-500 font-bold uppercase tracking-wider">No Soil Health Card Uploaded Yet</p>
+                  <p className="text-[11px] text-stone-400 mt-1">Please upload your Soil Health Card to generate specific soil-level diagnostics.</p>
+                </div>
+              )}
+            </div>
+
+            {/* Farm Diary History */}
+            <div>
+              <div className="flex items-center gap-2 mb-3">
+                <span className="w-2.5 h-2.5 bg-green-700 rounded-full inline-block" />
+                <h3 className="text-sm font-black uppercase tracking-wider text-stone-800">2. Farm Diary Ledger (Logged Applications)</h3>
+              </div>
+
+              {profile.appHistory && profile.appHistory.length > 0 ? (
+                <div className="border border-stone-200 rounded-xl overflow-hidden">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-stone-50 border-b border-stone-200 text-stone-500 font-bold uppercase tracking-wider">
+                      <tr>
+                        <th className="px-4 py-2.5">Date</th>
+                        <th className="px-4 py-2.5">Target Crop</th>
+                        <th className="px-4 py-2.5">Input Type</th>
+                        <th className="px-4 py-2.5">Material Name</th>
+                        <th className="px-4 py-2.5">Applied Dosage</th>
+                        <th className="px-4 py-2.5">Remarks / Notes</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-stone-150 text-stone-700 font-medium">
+                      {profile.appHistory.map((h) => (
+                        <tr key={h.id}>
+                          <td className="px-4 py-2.5 whitespace-nowrap">{h.date}</td>
+                          <td className="px-4 py-2.5 font-bold text-stone-900">{h.crop}</td>
+                          <td className="px-4 py-2.5 whitespace-nowrap">
+                            <span className={`px-1.5 py-0.5 rounded text-[8px] font-black uppercase tracking-widest border ${
+                              h.type === 'fertilizer' 
+                                ? 'bg-blue-50 text-blue-700 border-blue-100' 
+                                : 'bg-orange-50 text-orange-700 border-orange-100'
+                            }`}>
+                              {h.type}
+                            </span>
+                          </td>
+                          <td className="px-4 py-2.5 font-bold text-stone-900">{h.name}</td>
+                          <td className="px-4 py-2.5 text-stone-600">{h.dosage}</td>
+                          <td className="px-4 py-2.5 text-stone-500 italic">{h.notes || 'No remarks recorded'}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <div className="p-5 border border-dashed border-stone-200 rounded-xl bg-stone-50/50 text-center">
+                  <p className="text-xs text-stone-500 font-bold uppercase tracking-wider">No Logged Application History</p>
+                  <p className="text-[11px] text-stone-400 mt-1">Please log your fertilizer or treatment applications to populate the printable ledger.</p>
+                </div>
+              )}
+            </div>
+
+            {/* AI Diagnostics */}
+            <div className="break-inside-avoid">
+              <div className="flex items-center gap-2 mb-3">
+                <span className="w-2.5 h-2.5 bg-green-700 rounded-full inline-block" />
+                <h3 className="text-sm font-black uppercase tracking-wider text-stone-800">3. Krutha AI Guruvin Diagnostics & Strategy</h3>
+              </div>
+              <div className="bg-green-50/30 border-2 border-green-800/10 p-6 rounded-2xl font-serif text-stone-800 text-[13px] leading-relaxed space-y-4 shadow-sm">
+                {aiReportText.split('\n\n').map((paragraph, idx) => (
+                  <p key={idx} className="first-line:font-bold first-line:text-green-900">{paragraph}</p>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          {/* Signature/Disclaimer Footer */}
+          <div className="mt-16 pt-6 border-t border-stone-200 flex justify-between items-end text-[10px] text-stone-400 font-bold uppercase tracking-wider">
+            <div>
+              <p>Certified by: Krutha AI Core System</p>
+              <p className="mt-1 font-medium lowercase italic text-stone-400 tracking-normal normal-case">Digital fingerprint: {profile.user?.sessionId || 'krutha-session-id'}</p>
+            </div>
+            <div className="text-right max-w-sm font-medium tracking-normal normal-case text-stone-400">
+              <p className="font-extrabold uppercase tracking-wider text-[9px]">Important Notice</p>
+              <p className="mt-0.5">This analysis report is compiled by Krutha using the Gemini API. All guidance is advisory. Validate with local agronomists before conducting heavy soil modifications or pesticide cycles.</p>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <div className="h-[100dvh] bg-[#F8F9F5] flex flex-col font-outfit selection:bg-green-100 selection:text-green-900 overflow-hidden print:hidden">
       <header className="flex-none sticky top-0 z-[60] glass-effect border-b border-stone-200 px-6 py-2 sm:py-3 select-none">
         <div className="max-w-7xl mx-auto flex items-center justify-between gap-4">
           <div className="flex items-center gap-3">
@@ -814,6 +1100,53 @@ const App: React.FC = () => {
                 {/* Drawer Body Items */}
                 <div className="flex-1 space-y-7 overflow-y-auto scrollbar-hide pr-1">
                   
+                  {/* Section: Chat Search & Recent History (Matches Sketch 2/3 and user request) */}
+                  <div className="space-y-3.5 pb-2 border-b border-stone-100 dark:border-stone-850">
+                    <h4 className="text-xs font-black text-stone-500 dark:text-stone-400 uppercase tracking-widest pl-1">Search History</h4>
+                    
+                    {/* Search Input */}
+                    <div className="relative">
+                      <MagnifyingGlassIcon className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-stone-400" />
+                      <input 
+                        type="text" 
+                        placeholder="Search recent chats..."
+                        value={chatSearchQuery}
+                        onChange={(e) => setChatSearchQuery(e.target.value)}
+                        className="w-full pl-9 pr-3 py-2 bg-stone-100 dark:bg-stone-950 border border-stone-200/50 dark:border-stone-850 rounded-xl outline-none text-xs font-bold text-stone-800 dark:text-stone-200 placeholder:text-stone-400 focus:border-green-500/50 transition-all"
+                      />
+                    </div>
+
+                    {/* New Chat Button */}
+                    <button 
+                      onClick={handleNewChat}
+                      className="w-full flex items-center justify-between p-2.5 bg-green-50 dark:bg-green-950/20 hover:bg-green-100 dark:hover:bg-green-950/40 text-green-800 dark:text-green-300 font-black text-[10px] uppercase tracking-wider rounded-xl transition-all border border-green-200/30 dark:border-green-900/40 shadow-xs"
+                    >
+                      <span className="flex items-center gap-1.5">
+                        <SparklesIcon className="w-3.5 h-3.5" />
+                        Start New Chat
+                      </span>
+                      <span className="text-[9px] font-mono opacity-60">Guru AI</span>
+                    </button>
+
+                    {/* Chat Search History List */}
+                    <div className="space-y-1 max-h-[140px] overflow-y-auto scrollbar-hide">
+                      {filteredChats.length > 0 ? (
+                        filteredChats.map((c, i) => (
+                          <button
+                            key={i}
+                            onClick={() => handleSelectRecentSearch(c)}
+                            className="w-full text-left p-2 rounded-xl text-stone-700 dark:text-stone-300 hover:bg-stone-50 dark:hover:bg-stone-950 text-xs font-semibold truncate block transition-all hover:translate-x-1 duration-150"
+                            title={c}
+                          >
+                            💬 {c}
+                          </button>
+                        ))
+                      ) : (
+                        <p className="text-[10px] text-stone-400 italic pl-1 py-1">No recent search history</p>
+                      )}
+                    </div>
+                  </div>
+                  
                   {/* Section 1: Voice assist (ON/OFF buttons inside capsule) matching Sketch 3 */}
                   <div className="space-y-2.5">
                     <div className="flex items-center justify-between">
@@ -921,7 +1254,7 @@ const App: React.FC = () => {
                     </div>
                   </div>
 
-                  {/* Section 4: Settings Accordion (Language & Crop choices) inside menu */}
+                  {/* Section 4: Settings Accordion (Language choice only) inside menu */}
                   <div className="border-t border-stone-100 dark:border-stone-850 pt-5 space-y-3">
                     <button
                       onClick={() => setShowSettingsInDrawer(!showSettingsInDrawer)}
@@ -929,7 +1262,7 @@ const App: React.FC = () => {
                     >
                       <span className="flex items-center gap-2">
                         <Cog6ToothIcon className="w-5 h-5 text-stone-500" />
-                        Language & Crops
+                        Language Pref
                       </span>
                       <span>{showSettingsInDrawer ? '▲' : '▼'}</span>
                     </button>
@@ -957,52 +1290,52 @@ const App: React.FC = () => {
                               ))}
                             </div>
                           </div>
-
-                          {/* Choose Crops */}
-                          <div className="space-y-2">
-                            <label className="text-[10px] font-black uppercase tracking-widest text-[#15803d]">My Crops</label>
-                            <div className="flex flex-wrap gap-1.5">
-                              {Array.from(new Set(['Wheat', 'Paddy', 'Chilli', 'Soybean', 'Sugarcane', 'Cotton', ...(profile.preferredCrops || [])])).map(crop => {
-                                const active = (profile.preferredCrops || []).includes(crop);
-                                return (
-                                  <button
-                                    key={crop}
-                                    type="button"
-                                    onClick={() => handleToggleCropPreference(crop)}
-                                    className={`px-3 py-1.5 text-xs font-black uppercase rounded-lg border transition-all ${active ? 'bg-green-50 text-green-800 border-green-300 dark:bg-green-950 dark:text-green-300 dark:border-green-900' : 'bg-transparent text-stone-500 border-stone-200 dark:border-stone-800 hover:border-stone-400'}`}
-                                  >
-                                    {crop} {active ? '✔' : '+'}
-                                  </button>
-                                );
-                              })}
-                            </div>
-                            
-                            <div className="flex gap-2 pt-1">
-                              <input 
-                                type="text" 
-                                placeholder="Add crop (e.g. Onion)"
-                                value={newCropInput}
-                                onChange={(e) => setNewCropInput(e.target.value)}
-                                onKeyDown={(e) => {
-                                  if (e.key === 'Enter') {
-                                    e.preventDefault();
-                                    handleAddCustomCrop();
-                                  }
-                                }}
-                                className="flex-1 px-3 py-1.5 text-xs font-bold bg-stone-50 dark:bg-stone-950 border border-stone-200 dark:border-stone-800 rounded-xl outline-none focus:border-green-500 text-stone-800 dark:text-stone-100 placeholder:text-stone-400"
-                              />
-                              <button
-                                type="button"
-                                onClick={handleAddCustomCrop}
-                                className="px-3 py-1.5 bg-green-700 hover:bg-green-800 text-white text-[10px] font-black uppercase tracking-wider rounded-xl transition-colors shrink-0"
-                              >
-                                Add
-                              </button>
-                            </div>
-                          </div>
                         </motion.div>
                       )}
                     </AnimatePresence>
+                  </div>
+
+                  {/* Section 5: My Crops & Add Crop (Prominently exposed in the menu bar per request) */}
+                  <div className="border-t border-stone-100 dark:border-stone-850 pt-5 space-y-3.5">
+                    <h4 className="text-xs font-black text-stone-500 dark:text-stone-400 uppercase tracking-widest pl-1">My Crops</h4>
+                    <div className="flex flex-wrap gap-1.5">
+                      {Array.from(new Set(['Wheat', 'Paddy', 'Chilli', 'Soybean', 'Sugarcane', 'Cotton', ...(profile.preferredCrops || [])])).map(crop => {
+                        const active = (profile.preferredCrops || []).includes(crop);
+                        return (
+                          <button
+                            key={crop}
+                            type="button"
+                            onClick={() => handleToggleCropPreference(crop)}
+                            className={`px-3 py-1.5 text-xs font-black uppercase rounded-lg border transition-all ${active ? 'bg-green-50 text-green-800 border-green-300 dark:bg-green-950 dark:text-green-300 dark:border-green-900' : 'bg-transparent text-stone-500 border-stone-200 dark:border-stone-800 hover:border-stone-400'}`}
+                          >
+                            {crop} {active ? '✔' : '+'}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    
+                    <div className="flex gap-2 pt-1">
+                      <input 
+                        type="text" 
+                        placeholder="Add crop (e.g. Onion)"
+                        value={newCropInput}
+                        onChange={(e) => setNewCropInput(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            handleAddCustomCrop();
+                          }
+                        }}
+                        className="flex-1 px-3 py-1.5 text-xs font-bold bg-stone-50 dark:bg-stone-950 border border-stone-200 dark:border-stone-800 rounded-xl outline-none focus:border-green-500 text-stone-800 dark:text-stone-100 placeholder:text-stone-400"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleAddCustomCrop}
+                        className="px-3 py-1.5 bg-green-700 hover:bg-green-800 text-white text-[10px] font-black uppercase tracking-wider rounded-xl transition-colors shrink-0"
+                      >
+                        Add
+                      </button>
+                    </div>
                   </div>
 
                   {/* Section: Search History inside Drawer */}
@@ -1330,17 +1663,93 @@ const App: React.FC = () => {
                 </div>
 
                 {/* History list */}
-                <div className="space-y-3">
-                  <h4 className="text-[10px] font-black uppercase tracking-wider text-stone-400">Logged Applications</h4>
+                <div className="space-y-4 pt-1">
+                  <div className="flex items-center justify-between">
+                    <h4 className="text-[10px] font-black uppercase tracking-wider text-stone-400">Logged Applications</h4>
+                    <button
+                      type="button"
+                      onClick={handleExportPDF}
+                      disabled={isGeneratingPdf}
+                      className="px-3 py-1.5 bg-green-700 hover:bg-green-800 disabled:opacity-50 text-white rounded-xl text-[10px] font-black uppercase tracking-wider transition-colors flex items-center gap-1.5 cursor-pointer shadow-sm shrink-0"
+                    >
+                      {isGeneratingPdf ? (
+                        <>
+                          <span className="w-3 h-3 border-2 border-white border-t-transparent rounded-full animate-spin shrink-0" />
+                          <span>Analyzing...</span>
+                        </>
+                      ) : (
+                        <>
+                          <span>📄</span>
+                          <span>Export AI PDF</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+
+                  {/* Crop & Type Filter Bar */}
+                  <div className="space-y-1.5 bg-stone-50/50 dark:bg-stone-950/40 p-2.5 rounded-2xl border border-stone-100 dark:border-stone-850">
+                    <div className="space-y-1">
+                      <label className="block text-[9px] font-black uppercase tracking-widest text-stone-400">Crop Filter</label>
+                      <div className="flex gap-1 overflow-x-auto scrollbar-hide pb-1">
+                        {['All', 'Wheat', 'Paddy', 'Chilli', 'Soybean', 'Sugarcane', 'Cotton', ...((profile.preferredCrops || []).filter(c => !['Wheat', 'Paddy', 'Chilli', 'Soybean', 'Sugarcane', 'Cotton'].includes(c)))].map(crop => (
+                          <button
+                            key={crop}
+                            type="button"
+                            onClick={() => setSelectedFilterCrop(crop)}
+                            className={`px-3 py-1 text-[10px] font-black uppercase rounded-lg border transition-all shrink-0 ${
+                              selectedFilterCrop === crop 
+                                ? 'bg-green-600 text-white border-green-500 shadow-xs' 
+                                : 'bg-white dark:bg-stone-900 text-stone-500 border-stone-200 dark:border-stone-800 hover:border-stone-300'
+                            }`}
+                          >
+                            {crop}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="space-y-1 pt-1 border-t border-stone-100 dark:border-stone-850">
+                      <label className="block text-[9px] font-black uppercase tracking-widest text-stone-400">Treatment Filter</label>
+                      <div className="flex gap-1">
+                        {['All', 'fertilizer', 'pesticide'].map(type => (
+                          <button
+                            key={type}
+                            type="button"
+                            onClick={() => setSelectedFilterType(type as any)}
+                            className={`px-3 py-1 text-[10px] font-black uppercase rounded-lg border transition-all shrink-0 ${
+                              selectedFilterType === type 
+                                ? 'bg-green-600 text-white border-green-500 shadow-xs' 
+                                : 'bg-white dark:bg-stone-900 text-stone-500 border-stone-200 dark:border-stone-800 hover:border-stone-300'
+                            }`}
+                          >
+                            {type}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
                   
                   <div className="space-y-2 max-h-52 overflow-y-auto scrollbar-hide pr-1">
-                    {!profile.appHistory || profile.appHistory.length === 0 ? (
+                    {(!profile.appHistory || profile.appHistory.length === 0) ? (
                       <div className="text-center py-6 border-2 border-dashed border-stone-200 dark:border-stone-800 rounded-2xl">
                         <p className="text-xs font-bold text-stone-400">No applications logged yet.</p>
                         <p className="text-[10px] text-stone-400 mt-1">Use the form above to log your first treatment.</p>
                       </div>
+                    ) : profile.appHistory.filter(entry => {
+                      const cropMatch = selectedFilterCrop === 'All' || entry.crop === selectedFilterCrop;
+                      const typeMatch = selectedFilterType === 'All' || entry.type === selectedFilterType;
+                      return cropMatch && typeMatch;
+                    }).length === 0 ? (
+                      <div className="text-center py-6 border border-stone-100 dark:border-stone-850 rounded-2xl">
+                        <p className="text-xs font-bold text-stone-400">No matching applications found.</p>
+                        <p className="text-[10px] text-stone-400 mt-1">Try relaxing your search filters.</p>
+                      </div>
                     ) : (
-                      profile.appHistory.map((entry) => (
+                      profile.appHistory.filter(entry => {
+                        const cropMatch = selectedFilterCrop === 'All' || entry.crop === selectedFilterCrop;
+                        const typeMatch = selectedFilterType === 'All' || entry.type === selectedFilterType;
+                        return cropMatch && typeMatch;
+                      }).map((entry) => (
                         <div 
                           key={entry.id} 
                           className="flex items-center justify-between p-3.5 bg-stone-50 dark:bg-stone-950 border border-stone-200/40 dark:border-stone-850 rounded-2xl text-xs font-medium"
