@@ -254,6 +254,7 @@ export const GovtSchemes: React.FC<GovtSchemesProps> = ({
     reader.onloadend = async () => {
       const base64String = reader.result as string;
       setSchemeImage(base64String);
+      setSearchQuery("Scanned Document");
       
       try {
         const res = await fetch('/api/ai/chat', {
@@ -261,7 +262,7 @@ export const GovtSchemes: React.FC<GovtSchemesProps> = ({
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             query: "Analyze this image/document scan of a government document, certificate, or farming asset. Tell me which central or state agricultural schemes are applicable to this, how to register, and what benefits the farmer can receive.",
-            image: base64String,
+            imageBase64: base64String,
             profile,
           })
         });
@@ -315,7 +316,7 @@ export const GovtSchemes: React.FC<GovtSchemesProps> = ({
   };
 
   const handleAISearch = async (query: string) => {
-    if (!query.trim()) return;
+    if (!query.trim() && !schemeImage) return;
     setAiLoading(true);
     setAiResponse(null);
     try {
@@ -325,7 +326,10 @@ export const GovtSchemes: React.FC<GovtSchemesProps> = ({
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          query: `Find detailed government farming schemes or benefits matching: "${query}". Tell me who can apply, exact benefits, required documents, and where to apply.`,
+          query: schemeImage
+            ? `Analyze this image/document scan along with query: "${query || 'Identify scheme eligibility'}". Tell me which central or state agricultural schemes are applicable, how to register, and what benefits the farmer can receive.`
+            : `Find detailed government farming schemes or benefits matching: "${query}". Tell me who can apply, exact benefits, required documents, and where to apply.`,
+          imageBase64: schemeImage || undefined,
           profile,
         }),
       });

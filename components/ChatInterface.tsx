@@ -334,12 +334,6 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({
               animate={{ opacity: 1, y: 0 }}
               className="flex flex-col items-center justify-center min-h-[60vh] text-center space-y-8 py-10"
             >
-              <div className="relative group">
-                <div className="absolute inset-0 bg-green-400 blur-3xl opacity-20 group-hover:opacity-40 transition-opacity rounded-full"></div>
-                <div className="p-8 bg-white dark:bg-stone-900 shadow-2xl rounded-[40px] relative z-10 border border-white/50 dark:border-stone-800 ring-1 ring-stone-900/5">
-                  <SparklesIcon className="w-16 h-16 text-green-600 dark:text-green-400 float-animation mx-auto" />
-                </div>
-              </div>
               
               <div className="space-y-2">
                 <h2 className="text-4xl font-black text-stone-800 dark:text-stone-100 tracking-tight">Krutha: Your AI Guru</h2>

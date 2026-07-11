@@ -202,6 +202,33 @@ const MandiDashboard: React.FC<MandiDashboardProps> = ({
         </div>
       </div>
 
+      {/* Geolocation Prompt Banner */}
+      {!userLocation && (
+        <motion.div 
+          initial={{ opacity: 0, y: -10 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="p-6 bg-linear-to-r from-green-50 to-emerald-50 dark:from-emerald-950/20 dark:to-green-950/20 border border-green-200/50 dark:border-green-900/30 rounded-[32px] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4"
+        >
+          <div className="flex items-start gap-3">
+            <div className="p-3 bg-green-100 dark:bg-green-900/40 rounded-2xl text-green-700 dark:text-green-300">
+              <MapPinIcon className="w-6 h-6 animate-bounce" />
+            </div>
+            <div>
+              <h4 className="font-black text-stone-900 dark:text-white text-base">Find Closest Mandi Rates</h4>
+              <p className="text-xs text-stone-500 dark:text-stone-400 font-medium mt-0.5 max-w-xl">
+                Allow location access to instantly discover crop prices from the nearest APMC markets within 50-100km of your farm.
+              </p>
+            </div>
+          </div>
+          <button 
+            onClick={() => detectLocationAndFetch()}
+            className="px-6 py-3 bg-green-700 text-white rounded-2xl text-sm font-black uppercase tracking-[0.05em] hover:bg-green-800 transition-all active:scale-95 shrink-0 self-start sm:self-center cursor-pointer shadow-md font-sans"
+          >
+            Allow Location Access
+          </button>
+        </motion.div>
+      )}
+
       {/* Stats Overview */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
         <div className="p-8 bg-linear-to-br from-green-600 to-green-800 rounded-[40px] text-white shadow-2xl shadow-green-900/20 relative overflow-hidden group">

@@ -265,6 +265,21 @@ const App: React.FC = () => {
     }
   }, [darkMode]);
 
+  // Request location permission on entry
+  useEffect(() => {
+    if (user && profile && typeof window !== 'undefined' && navigator.geolocation) {
+      console.log("[App] Requesting location permission on entry...");
+      navigator.geolocation.getCurrentPosition(
+        (position) => {
+          console.log("[App] Location obtained on entry:", position.coords.latitude, position.coords.longitude);
+        },
+        (error) => {
+          console.log("[App] Location permission denied or error on entry:", error);
+        }
+      );
+    }
+  }, [user, profile]);
+
   const handleToggleVoiceAssist = async () => {
     if (!profile) return;
     const voiceAssistEnabled = !profile.voiceAssistEnabled;
