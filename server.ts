@@ -585,6 +585,11 @@ function getSystemInstruction(profile: any): string {
           Only greet on Turn 1 of a session. In multi-turn conversation history, start immediately with answers.
         </constraint>
 
+        <constraint id="CONCISE_OUTPUT">
+          Keep agricultural advisories focused and concise (maximum 200 words).
+          Provide actionable spray/disease steps directly without long introductory or concluding text to ensure responses never cut off mid-sentence.
+        </constraint>
+
         <constraint id="SAFETY_DISCLAIMER">
           Always end chemical spray recommendations with: "ಗಮನಿಸಿ: ಔಷಧ ಸಿಂಪಡಿಸುವ ಮೊದಲು ನಿಮ್ಮ ಸ್ಥಳೀಯ ಕೃಷಿ ಅಧಿಕಾರಿಯನ್ನು ಸಂಪರ್ಕಿಸಿ."
         </constraint>
@@ -628,8 +633,8 @@ app.post("/api/ai/chat", async (req, res) => {
       model: 'gemini-3-flash-preview',
       contents: [{ parts: parts, role: 'user' }],
       config: {
-        maxOutputTokens: 1000,
-        temperature: 0.7,
+        maxOutputTokens: 2048,
+        temperature: 0.3,
         systemInstruction: getSystemInstruction(profile),
         tools: [{ googleSearch: {} }]
       }
@@ -689,6 +694,8 @@ app.post("/api/ai/structured-advisory", async (req, res) => {
         systemInstruction: "You are Krutha AI. Generate exact JSON responses adhering strictly to the schema provided.",
         responseMimeType: "application/json",
         responseSchema: advisorySchema,
+        maxOutputTokens: 2048,
+        temperature: 0.3,
       },
     });
 
