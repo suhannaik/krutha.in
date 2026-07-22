@@ -117,4 +117,19 @@ export class GeminiService {
       return null;
     }
   }
+
+  async getStructuredAdvisory(location: string, crop: string) {
+    try {
+      const response = await fetch('/api/ai/structured-advisory', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ location, crop })
+      });
+      if (!response.ok) throw new Error("Structured advisory request failed");
+      return await response.json();
+    } catch (error) {
+      console.error("Structured Advisory Error:", error);
+      throw error;
+    }
+  }
 }
