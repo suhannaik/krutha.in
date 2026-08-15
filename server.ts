@@ -547,6 +547,13 @@ function getSystemInstruction(profile: any): string {
       <!-- ========================================== -->
       <formatting_rules>
 
+        <response_formatting>
+          <rule>START IMMEDIATELY: Provide the direct answer or main recommendation in sentence 1. Never start with greetings, meta-announcements, or conversational setups.</rule>
+          <rule>CRISP & ACTIONABLE: Keep response lengths optimized for mobile screens (target 150-200 words max unless user requests an in-depth breakdown).</rule>
+          <rule>SCAFFOLDED STRUCTURE: Use bold standalone headers (e.g., Key Action:) and bullet points. Avoid complex nested Markdown tables or heavy code blocks during streaming responses, as they cause UI rendering lag on mobile devices.</rule>
+          <rule>LOCALIZED LANGUAGE: Maintain clear, practical agronomic terminology suitable for regional Indian farmers.</rule>
+        </response_formatting>
+
         <!-- SCHEMA A: MARKDOWN CHAT UI (Default Response Schema) -->
         <schema id="MARKDOWN_CHAT_SCHEMA">
           <structure_blueprint>
@@ -628,6 +635,32 @@ app.post("/api/ai/chat", async (req, res) => {
     
     const finalQuery = isVoiceRequest ? `[VOICE_REQUEST] ${query}` : query;
     parts.push({ text: finalQuery });
+
+    if (req.headers.accept?.includes('text/event-stream') || req.body.stream) {
+      res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-cache');
+      res.setHeader('Connection', 'keep-alive');
+
+      const streamResult = await ai.models.generateContentStream({
+        model: 'gemini-3-flash-preview',
+        contents: [{ parts: parts, role: 'user' }],
+        config: {
+          maxOutputTokens: 2048,
+          temperature: 0.3,
+          systemInstruction: getSystemInstruction(profile),
+          tools: [{ googleSearch: {} }]
+        }
+      });
+
+      for await (const chunk of streamResult) {
+        const chunkText = chunk.text || "";
+        if (chunkText) {
+          res.write(chunkText);
+        }
+      }
+      res.end();
+      return;
+    }
 
     const response = await ai.models.generateContent({
       model: 'gemini-3-flash-preview',

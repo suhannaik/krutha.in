@@ -11,21 +11,37 @@ export class GeminiService {
     try {
       const response = await fetch('/api/ai/chat', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ query, profile, imageBase64, isVoiceRequest })
+        headers: { 
+          'Content-Type': 'application/json',
+          'Accept': 'text/event-stream'
+        },
+        body: JSON.stringify({ query, profile, imageBase64, isVoiceRequest, stream: true })
       });
       
       if (!response.ok) {
         const errorData = await response.json().catch(() => ({}));
         throw new Error(errorData.error || "AI Proxy failed");
       }
-      const data = await response.json();
-      
-      // Yield the final result as a single chunk to maintain compatibility with the UI
-      yield { 
-        text: data.text,
-        candidates: [{ groundingMetadata: { groundingChunks: data.sources } }]
-      };
+
+      if (response.body) {
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder();
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          const chunkText = decoder.decode(value, { stream: true });
+          if (chunkText) {
+            yield { text: chunkText };
+          }
+        }
+      } else {
+        const data = await response.json();
+        yield { 
+          text: data.text,
+          candidates: [{ groundingMetadata: { groundingChunks: data.sources } }]
+        };
+      }
     } catch (error) {
       console.error("Gemini Proxy Error:", error);
       throw error;

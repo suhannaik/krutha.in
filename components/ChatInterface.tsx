@@ -4,6 +4,8 @@ import { motion, AnimatePresence } from 'motion/react';
 import { GeminiService } from '../services/geminiService';
 import { FarmerProfile, ChatMessage, AdBanner } from '../types';
 import { BottomNavigation } from './BottomNavigation';
+import { useBufferedStream } from '../hooks/useBufferedStream';
+import { ChatBubble } from './ChatBubble';
 import { 
   PaperAirplaneIcon, 
   PhotoIcon, 
@@ -41,6 +43,19 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({
   const [voiceAssistEnabled, setVoiceAssistEnabled] = useState(profile.voiceAssistEnabled ?? false);
   const [generatingVideo, setGeneratingVideo] = useState(false);
   const [selectedImage, setSelectedImage] = useState<string | null>(null);
+
+  const { streamedText, pushChunk, resetStream } = useBufferedStream();
+  const activeModelMessageIdRef = useRef<string | null>(null);
+
+  // Synchronize batched streamedText into the active model message
+  useEffect(() => {
+    if (activeModelMessageIdRef.current && streamedText) {
+      const activeId = activeModelMessageIdRef.current;
+      setMessages(prev => prev.map(m => 
+        m.id === activeId ? { ...m, text: streamedText } : m
+      ));
+    }
+  }, [streamedText]);
 
   const handleVideoGeneration = (prompt: string) => {
     setGeneratingVideo(true);
@@ -164,6 +179,9 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({
     let finalResponse: any = null;
     let modelMessageId = '';
 
+    resetStream();
+    activeModelMessageIdRef.current = null;
+
     try {
       const isVoice = !!customInput?.startsWith("[VOICE]") || isListening;
       const cleanInput = isVoice ? textToSend.replace("[VOICE]", "").trim() : textToSend;
@@ -171,25 +189,27 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({
       const stream = gemini.current.getDeepAnswerStream(cleanInput, profile, userMessage.image, isVoice);
       
       for await (const chunk of stream) {
+        const chunkText = chunk.text || "";
+        accumulatedText += chunkText;
+        finalResponse = chunk;
+
         if (!modelMessageId) {
           // First chunk: create the model message and hide loading indicator
           modelMessageId = (Date.now() + 1).toString();
+          activeModelMessageIdRef.current = modelMessageId;
           const initialModelMessage: ChatMessage = {
             id: modelMessageId,
             role: 'model',
-            text: '',
+            text: chunkText,
             sources: []
           };
           setMessages(prev => [...prev, initialModelMessage]);
           setIsLoading(false);
         }
 
-        accumulatedText += chunk.text || "";
-        finalResponse = chunk;
-        
-        setMessages(prev => prev.map(m => 
-          m.id === modelMessageId ? { ...m, text: accumulatedText } : m
-        ));
+        if (chunkText) {
+          pushChunk(chunkText);
+        }
       }
 
       // After stream ends, extract metadata
@@ -363,109 +383,13 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({
 
           {messages.map((m, index) => (
             <React.Fragment key={m.id}>
-              <motion.div 
-                initial={{ opacity: 0, x: m.role === 'user' ? 20 : -20, y: 10 }}
-                animate={{ opacity: 1, x: 0, y: 0 }}
-                className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}
-              >
-                <div className={`max-w-[85%] md:max-w-[70%] rounded-[32px] p-6 shadow-xl relative card-3d ${
-                  m.role === 'user' 
-                  ? 'bg-green-700 text-white shadow-green-900/10' 
-                  : 'bg-white dark:bg-stone-900 text-stone-850 dark:text-stone-100 border border-stone-100 dark:border-stone-800 shadow-stone-200/50 dark:shadow-none'
-                }`}>
-                  {m.image && (
-                    <div className="rounded-2xl overflow-hidden mb-4 shadow-inner ring-4 ring-black/5">
-                      <img src={m.image} alt="Upload" className="w-full object-cover max-h-72" />
-                    </div>
-                  )}
-                  
-                  <div className="whitespace-pre-wrap leading-relaxed font-medium chat-content text-sm">
-                    {m.text}
-                  </div>
-
-                  {m.role === 'model' && (
-                    <div className="mt-4 flex flex-wrap gap-2 pt-4 border-t border-stone-50 dark:border-stone-800">
-                      <button 
-                        onClick={() => handleSpeak(m.text)}
-                        className="p-3 bg-green-50 text-green-700 dark:bg-green-950/40 dark:text-green-300 rounded-2xl hover:bg-green-100 dark:hover:bg-green-950/60 transition-all flex items-center gap-2 text-[10px] font-black uppercase tracking-widest border border-green-100 dark:border-green-900/40 cursor-pointer"
-                      >
-                        <SpeakerWaveIcon className="w-5 h-5" /> Repete Voice Help
-                      </button>
-
-                      {m.pdfUrl && (
-                        <button 
-                          onClick={() => window.open(`https://www.google.com/search?q=${encodeURIComponent(m.pdfUrl! + ' agricultural guide pdf')}`, '_blank')}
-                          className="p-3 bg-blue-50 text-blue-700 dark:bg-blue-950/40 dark:text-blue-300 rounded-2xl hover:bg-blue-100 dark:hover:bg-blue-950/60 transition-all flex items-center gap-2 text-[10px] font-black uppercase tracking-widest border border-blue-100 dark:border-blue-900/40 cursor-pointer"
-                        >
-                          <CheckBadgeIcon className="w-5 h-5" /> 📄 PDF Guide: {m.pdfUrl}
-                        </button>
-                      )}
-
-                      {m.videoPrompt && (
-                        <button 
-                          onClick={() => handleVideoGeneration(m.videoPrompt!)}
-                          className="p-3 bg-red-50 text-red-700 dark:bg-red-950/40 dark:text-red-300 rounded-2xl hover:bg-red-100 dark:hover:bg-red-950/60 transition-all flex items-center gap-2 text-[10px] font-black uppercase tracking-widest border border-red-100 dark:border-red-900/40 cursor-pointer"
-                        >
-                          <VideoCameraIcon className="w-5 h-5" /> 🎥 Generate Video Guide
-                        </button>
-                      )}
-
-                      {m.moreInfo && (
-                        <button 
-                          onClick={() => handleSend(`More information about ${m.moreInfo}`)}
-                          className="p-3 bg-orange-50 text-orange-700 dark:bg-orange-950/40 dark:text-orange-300 rounded-2xl hover:bg-orange-100 dark:hover:bg-orange-950/60 transition-all flex items-center gap-2 text-[10px] font-black uppercase tracking-widest border border-orange-100 dark:border-orange-900/40 cursor-pointer"
-                        >
-                          <SparklesIcon className="w-5 h-5" /> ℹ️ More info: {m.moreInfo}
-                        </button>
-                      )}
-                    </div>
-                  )}
-
-                  {m.videoUrl && (
-                    <div className="mt-6 space-y-3">
-                      <div className="flex items-center gap-2 text-red-600 font-bold text-sm uppercase tracking-wider">
-                        <VideoCameraIcon className="w-5 h-5" /> Video Guide
-                      </div>
-                      {getYouTubeEmbedUrl(m.videoUrl) ? (
-                        <div className="aspect-video rounded-2xl overflow-hidden shadow-2xl ring-1 ring-black/5">
-                          <iframe
-                            width="100%"
-                            height="100%"
-                            src={getYouTubeEmbedUrl(m.videoUrl)!}
-                            title="YouTube video player"
-                            frameBorder="0"
-                            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                            allowFullScreen
-                          ></iframe>
-                        </div>
-                      ) : (
-                        <a href={m.videoUrl} target="_blank" rel="noopener noreferrer" className="block p-4 bg-red-50 text-red-700 rounded-2xl border-2 border-red-100 font-bold hover:bg-red-100 transition-colors">
-                          Watch Helpful Video on YouTube →
-                        </a>
-                      )}
-                    </div>
-                  )}
-                  
-                  {m.sources && m.sources.length > 0 && (
-                    <div className="mt-6 pt-4 border-t border-stone-50">
-                      <p className="text-[10px] font-black text-stone-400 mb-3 uppercase tracking-widest">Official Sources</p>
-                      <div className="flex flex-wrap gap-2">
-                        {m.sources.map((s, idx) => (
-                          <a 
-                            key={idx} 
-                            href={s.uri} 
-                            target="_blank" 
-                            rel="noopener noreferrer"
-                            className="text-xs px-3 py-1.5 bg-stone-50 border border-stone-100 rounded-xl text-green-700 font-bold hover:bg-green-50 transition-all truncate max-w-[200px]"
-                          >
-                            {s.title}
-                          </a>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-                </div>
-              </motion.div>
+              <ChatBubble 
+                message={m}
+                onSpeak={handleSpeak}
+                onVideoGen={handleVideoGeneration}
+                onMoreInfo={handleSend}
+                getYouTubeEmbedUrl={getYouTubeEmbedUrl}
+              />
 
               {/* Inject Chat Ad after every 3 messages if available */}
               {index > 0 && index % 3 === 0 && activeAds.filter(ad => ad.position === 'chat').length > 0 && (
