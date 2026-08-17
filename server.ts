@@ -636,10 +636,12 @@ app.post("/api/ai/chat", async (req, res) => {
     const finalQuery = isVoiceRequest ? `[VOICE_REQUEST] ${query}` : query;
     parts.push({ text: finalQuery });
 
-    if (req.headers.accept?.includes('text/event-stream') || req.body.stream) {
+    if (req.headers.accept?.includes('text/event-stream') || req.body.stream || req.path.includes('stream')) {
+      // Prevent Cloud Run, Nginx, and Express compression proxies from buffering chunks
       res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
-      res.setHeader('Cache-Control', 'no-cache');
+      res.setHeader('Cache-Control', 'no-cache, no-transform');
       res.setHeader('Connection', 'keep-alive');
+      res.setHeader('X-Accel-Buffering', 'no'); // Disables buffering on Nginx/Cloud proxies
 
       const streamResult = await ai.models.generateContentStream({
         model: 'gemini-3-flash-preview',
@@ -656,6 +658,8 @@ app.post("/api/ai/chat", async (req, res) => {
         const chunkText = chunk.text || "";
         if (chunkText) {
           res.write(chunkText);
+          // Force flush the stream if compression or custom proxy middleware is present
+          if ((res as any).flush) (res as any).flush();
         }
       }
       res.end();
@@ -682,6 +686,12 @@ app.post("/api/ai/chat", async (req, res) => {
     console.error("AI Proxy Error:", err);
     res.status(500).json({ error: "AI Service Error" });
   }
+});
+
+// Alias for /api/chat/stream
+app.post("/api/chat/stream", (req, res, next) => {
+  req.body.stream = true;
+  app._router.handle(Object.assign(req, { url: '/api/ai/chat' }), res, next);
 });
 
 // Structured Advisory API Route (Option 1 schema-enforced response)

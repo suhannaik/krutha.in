@@ -204,11 +204,26 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({
             sources: []
           };
           setMessages(prev => [...prev, initialModelMessage]);
-          setIsLoading(false);
+          setIsLoading(false); // Hide loading animation as soon as first chunk arrives
         }
 
         if (chunkText) {
           pushChunk(chunkText);
+        }
+      }
+
+      // If stream finished without any chunks arriving
+      if (!modelMessageId) {
+        setIsLoading(false);
+        if (accumulatedText) {
+          modelMessageId = (Date.now() + 1).toString();
+          activeModelMessageIdRef.current = modelMessageId;
+          setMessages(prev => [...prev, {
+            id: modelMessageId,
+            role: 'model',
+            text: accumulatedText,
+            sources: []
+          }]);
         }
       }
 
