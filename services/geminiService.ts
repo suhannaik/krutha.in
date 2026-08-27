@@ -6,7 +6,8 @@ export class GeminiService {
     query: string, 
     profile: FarmerProfile, 
     imageBase64?: string,
-    isVoiceRequest?: boolean
+    isVoiceRequest?: boolean,
+    signal?: AbortSignal
   ) {
     try {
       const response = await fetch('/api/ai/chat', {
@@ -15,7 +16,8 @@ export class GeminiService {
           'Content-Type': 'application/json',
           'Accept': 'text/event-stream'
         },
-        body: JSON.stringify({ query, profile, imageBase64, isVoiceRequest, stream: true })
+        body: JSON.stringify({ query, profile, imageBase64, isVoiceRequest, stream: true }),
+        signal
       });
       
       if (!response.ok) {
@@ -26,13 +28,39 @@ export class GeminiService {
       if (response.body) {
         const reader = response.body.getReader();
         const decoder = new TextDecoder();
+        let buffer = '';
 
         while (true) {
           const { done, value } = await reader.read();
           if (done) break;
-          const chunkText = decoder.decode(value, { stream: true });
-          if (chunkText) {
-            yield { text: chunkText };
+          buffer += decoder.decode(value, { stream: true });
+          const lines = buffer.split('\n');
+          buffer = lines.pop() || '';
+
+          for (const line of lines) {
+            const trimmed = line.trim();
+            if (!trimmed) continue;
+            if (trimmed.startsWith('data:')) {
+              const jsonStr = trimmed.replace(/^data:\s*/, '');
+              try {
+                const parsed = JSON.parse(jsonStr);
+                if (parsed.done) continue;
+                if (parsed.error) throw new Error(parsed.error);
+                if (parsed.text !== undefined || parsed.grounding) {
+                  yield { 
+                    text: parsed.text || '',
+                    candidates: parsed.grounding ? [{ groundingMetadata: parsed.grounding }] : []
+                  };
+                }
+              } catch (e: any) {
+                if (e?.message && !e.message.includes('JSON') && !e.message.includes('token')) {
+                  throw e;
+                }
+                yield { text: jsonStr };
+              }
+            } else {
+              yield { text: trimmed };
+            }
           }
         }
       } else {

@@ -3,6 +3,7 @@ import React from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App';
 import './index.css';
+import './src/services/syncManager';
 
 // Fetch Interceptor to handle iframe sandbox restrictions where browsers block third-party cookies.
 // This automatically injects the Krutha session ID from localStorage into outbound request headers.

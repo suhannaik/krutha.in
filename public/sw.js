@@ -28,8 +28,8 @@ self.addEventListener('activate', (event) => {
 });
 
 self.addEventListener('fetch', (event) => {
-  // Only handle GET requests
-  if (event.request.method !== 'GET') return;
+  // Only handle GET requests and bypass API endpoints
+  if (event.request.method !== 'GET' || event.request.url.includes('/api/')) return;
   
   event.respondWith(
     caches.match(event.request).then((cachedResponse) => {

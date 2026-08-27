@@ -326,13 +326,29 @@ const Login: React.FC<LoginProps> = ({ onLogin }) => {
             className="space-y-4"
           >
             <button 
+              id="btn-google-login"
               onClick={handleGoogleLogin}
               disabled={isLoading}
-              className="w-full p-4 bg-white border border-stone-200 rounded-2xl flex items-center justify-center gap-3 hover:border-green-500 hover:bg-green-50 transition-all shadow-sm active:scale-[0.98] disabled:opacity-50"
+              className="w-full p-4 bg-white border border-stone-200 rounded-2xl flex items-center justify-center gap-3 hover:border-green-500 hover:bg-green-50 transition-all shadow-sm active:scale-[0.98] disabled:opacity-50 cursor-pointer font-semibold text-stone-700"
             >
               <img src="https://www.google.com/favicon.ico" className="w-5 h-5" alt="Google" />
-              <span className="font-semibold text-stone-700">
+              <span>
                 {isLoading ? 'Connecting...' : 'Continue with Google'}
+              </span>
+            </button>
+
+            <button 
+              id="btn-phone-mode"
+              onClick={() => {
+                setIsDemoMode(false);
+                setMode('phone');
+              }}
+              disabled={isLoading}
+              className="w-full p-4 bg-stone-50 border border-stone-200 rounded-2xl flex items-center justify-center gap-3 hover:border-stone-400 hover:bg-stone-100 transition-all shadow-sm active:scale-[0.98] disabled:opacity-50 cursor-pointer font-semibold text-stone-700"
+            >
+              <PhoneIcon className="w-5 h-5 text-stone-600" />
+              <span>
+                Continue with Phone Number
               </span>
             </button>
 
@@ -374,7 +390,7 @@ const Login: React.FC<LoginProps> = ({ onLogin }) => {
             ) : (
               <>
                 <div className="space-y-2">
-                  <label className="text-xs font-black uppercase text-stone-400 tracking-widest ml-2">Enter OTP (Try 123456)</label>
+                  <label className="text-xs font-black uppercase text-stone-400 tracking-widest ml-2">Enter 6-Digit OTP</label>
                   <input 
                     type="text" 
                     maxLength={6}

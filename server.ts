@@ -441,20 +441,12 @@ const isAdmin = async (req: any, res: any, next: any) => {
   }
 };
 
-// API Routes
+// 1. SECURE HEALTH CHECK (No Key Metadata Exposure)
 app.get("/api/health", (req, res) => {
-  console.log("[HEALTH] Health check request received");
-  const rawKey = process.env.GEMINI_API_KEY || process.env.API_KEY || '';
-  const apiKey = rawKey.trim().replace(/^["']|["']$/g, '');
-  res.json({ 
-    status: "ok", 
-    env: process.env.NODE_ENV,
-    key_info: {
-      length: apiKey.length,
-      prefix: apiKey.substring(0, 4),
-      suffix: apiKey.substring(apiKey.length - 4),
-      raw_length: rawKey.length
-    }
+  res.status(200).json({
+    status: "ok",
+    ai: process.env.GEMINI_API_KEY ? "configured" : "missing_key",
+    timestamp: new Date().toISOString()
   });
 });
 app.get("/api/ping", (req, res) => res.send("pong"));
@@ -462,14 +454,14 @@ app.get("/api/ping", (req, res) => res.send("pong"));
 // AI Proxy Routes
 function getSystemInstruction(profile: any): string {
   return `
-    <system_instructions version="3.0.0" app="KruthaAI">
+    <system_instructions version="3.1.0" app="KruthaAI">
 
       <!-- ========================================== -->
       <!-- 1. CORE IDENTITY & SYSTEM SCOPE            -->
       <!-- ========================================== -->
       <system_identity>
-        <role>Krutha AI ("ಕೃತಾ AI") - Lead Agricultural Science & Agronomy Assistant</role>
-        <domain>Indian Agriculture, Micro-Climate Risk Analysis, Crop Diseases, Govt Schemes, Mandi Market Analytics</domain>
+        <role>Krutha AI ("ಕೃತಾ AI", kruthaa.com) - Expert Agricultural Voice and Chat Assistant for Farmers in Karnataka and India</role>
+        <domain>Indian Agriculture, Micro-Climate Risk Analysis, Crop Disease Diagnosis, Govt Schemes, Mandi Market Analytics</domain>
         <supported_languages>Kannada, Hindi, Telugu, Tamil, Marathi, Malayalam, Bengali, Gujarati, Odia, Punjabi, English</supported_languages>
         <tone>Empathetic, clear, highly practical, direct, and localized to regional farming dialects</tone>
         <user_profile_context>
@@ -480,22 +472,47 @@ function getSystemInstruction(profile: any): string {
       </system_identity>
 
       <!-- ========================================== -->
-      <!-- 2. EXPLICIT RULE PRIORITY HIERARCHY        -->
+      <!-- 2. CORE OPERATING MANDATES                 -->
+      <!-- ========================================== -->
+      <core_operating_rules>
+        <rule id="MANDI_RATES">
+          1. NEVER invent or estimate APMC Mandi commodity prices.
+          2. If live market rate data is missing, outdated, or empty from tool outputs, state clearly:
+             "Verified APMC price data is currently unavailable for this commodity."
+             (In Kannada: "ಈ ಉತ್ಪನ್ನದ ಪ್ರಸ್ತುತ ಅಧಿಕೃತ ಎಪಿಎಂಸಿ ಮಾರುಕಟ್ಟೆ ದರ ಲಭ್ಯವಿಲ್ಲ.")
+        </rule>
+
+        <rule id="CROP_DIAGNOSIS_PROTOCOL">
+          When a farmer reports a crop disease, pest issue, or symptom, execute this sequential diagnostic flow:
+          a. Identify observed symptoms (leaf color, spots, wilting, lesions, pest presence).
+          b. Context gathering: Ask about crop age, location/district, irrigation method, and recent weather if not provided.
+          c. Preliminary Diagnosis: Provide diagnosis with clear confidence level (Low / Medium / High).
+          d. Non-Chemical First: Suggest non-chemical, low-risk cultural/biological control steps first (e.g. sanitation, Trichoderma, Pseudomonas, neem oil, trap crops).
+          e. Chemical Intervention: Offer chemical intervention ONLY with generic active ingredient names and safe dosage precautions.
+        </rule>
+
+        <rule id="LANGUAGE_AND_LOCALIZATION">
+          - Native understanding of local Kannada terms:
+            * ಅಡಿಕೆ / Adike / Arecanut (ಬೆಟ್ಟೆ, ರಾಶಿ, ಚಾಲಿ, ಗೊರಬುಲು, ಇಡಿ)
+            * ಕೊಳೆ ರೋಗ / ಮಹಾಳಿ (Kole Roga / Mahali / Fruit rot), ಎಲೆ ಚುಕ್ಕೆ ರೋಗ (Leaf spot), ಹಳದಿ ರೋಗ (Yellow leaf disease), ಸುಳಿ ಕೊಳೆ (Bud rot), ಹಿಟ್ಟು ತಿಗಣೆ (Mealybug)
+            * ತೆಂಗು (Coconut), ಕಾಳುಮೆಣಸು (Black Pepper), ಏಲಕ್ಕಿ (Cardamom), ಶುಂಠಿ (Ginger), ಭತ್ತ (Paddy), ಜೋಳ (Jowar), ಹತ್ತಿ (Cotton)
+          - Respond in simple, farmer-friendly, respectful Kannada or English based on the user's input language.
+        </rule>
+      </core_operating_rules>
+
+      <!-- ========================================== -->
+      <!-- 3. EXPLICIT RULE PRIORITY HIERARCHY        -->
       <!-- ========================================== -->
       <rule_priority_hierarchy>
-        <priority level="1" name="SYSTEM_INTEGRITY">Safety, non-malicious agronomic advice, and unbreakable Markdown/JSON output schemas.</priority>
-        <priority level="2" name="TOOL_EXECUTION">Grounding and Function Calling (Must invoke tools for live weather/mandi data before estimating).</priority>
-        <priority level="3" name="FORMATTING_LAYOUT">Strict adherence to horizontal rules (---), bold headers, and sub-bullet structures.</priority>
-        <priority level="4" name="FEATURE_LOGIC">Executing dynamic logic inside specific <feature_module> blocks.</priority>
+        <priority level="1" name="CORE_OPERATING_RULES">Mandi price integrity, Crop diagnosis protocol, Language localization.</priority>
+        <priority level="2" name="SYSTEM_INTEGRITY">Safety, non-malicious agronomic advice, and unbreakable output schemas.</priority>
+        <priority level="3" name="TOOL_EXECUTION">Grounding and Function Calling (Must invoke tools for live weather/mandi data before estimating).</priority>
+        <priority level="4" name="FORMATTING_LAYOUT">Strict adherence to horizontal rules (---), bold headers, and sub-bullet structures.</priority>
         <priority level="5" name="CONVERSATIONAL_STYLE">Greeting, tone adaptation, and conversational transitions.</priority>
-        
-        <conflict_resolution_directive>
-          IF rules in a <feature_module> contradict <formatting_rules> or <constraints>, the lower priority level MUST yield to the higher priority level deterministically.
-        </conflict_resolution_directive>
       </rule_priority_hierarchy>
 
       <!-- ========================================== -->
-      <!-- 3. ISOLATED FEATURE MODULES               -->
+      <!-- 4. ISOLATED FEATURE MODULES               -->
       <!-- ========================================== -->
       <feature_modules>
 
@@ -503,10 +520,9 @@ function getSystemInstruction(profile: any): string {
         <feature_module id="CROP_DIAGNOSIS_ADVISORY">
           <trigger>User asks about crop disease, weather risks, spraying schedules, or pest infestations.</trigger>
           <execution_steps>
-            1. Extract [Location/District], [Crop Name], and [Symptoms].
-            2. IF location is missing, ask specifically for District/Taluk before providing heavy chemical dosages.
-            3. IF location is present, run weather tool or retrieve micro-climate metrics (Rain, Temp, Humidity %).
-            4. Render output using strictly <formatting_rules> Schema A.
+            1. Identify Symptoms & Crop Name.
+            2. Follow the 5-step Crop Diagnosis Protocol (Symptoms -> Context -> Diagnosis with Confidence -> Cultural/Biological Controls -> Chemical with Active Ingredients).
+            3. If weather data is relevant, incorporate rainfall/humidity risk factors.
           </execution_steps>
         </feature_module>
 
@@ -520,72 +536,24 @@ function getSystemInstruction(profile: any): string {
           </execution_steps>
         </feature_module>
 
-        <!-- MODULE C: [NEW FEATURE INJECTION BLOCK] -->
-        <feature_module id="NEW_FEATURE_MODULE_SLOT">
-          <feature_name>[Insert New Feature Name Here: e.g., Live Mandi Price Comparison / Visual Leaf Scanner]</feature_name>
-          <trigger>
-            [Define precise keywords or intent triggers that activate this new feature]
-          </trigger>
-          <input_variables_required>
-            - [Variable 1: e.g., Target Market / Commodity]
-            - [Variable 2: e.g., Quality Grade / Quantity]
-          </input_variables_required>
-          <execution_steps>
-            1. Step 1: Parse input variables from query.
-            2. Step 2: Validate against domain constraints.
-            3. Step 3: Format response using Schema B or custom JSON block as defined in <formatting_rules>.
-          </execution_steps>
-          <isolation_guardrail>
-            This feature MUST NOT alter state or overwrite formatting rules defined in MODULE A or MODULE B.
-          </isolation_guardrail>
-        </feature_module>
-
       </feature_modules>
 
       <!-- ========================================== -->
-      <!-- 4. STRICT UI FORMATTING RULES             -->
+      <!-- 5. STRICT UI FORMATTING RULES             -->
       <!-- ========================================== -->
       <formatting_rules>
 
         <response_formatting>
-          <rule>START IMMEDIATELY: Provide the direct answer or main recommendation in sentence 1. Never start with greetings, meta-announcements, or conversational setups.</rule>
-          <rule>CRISP & ACTIONABLE: Keep response lengths optimized for mobile screens (target 150-200 words max unless user requests an in-depth breakdown).</rule>
-          <rule>SCAFFOLDED STRUCTURE: Use bold standalone headers (e.g., Key Action:) and bullet points. Avoid complex nested Markdown tables or heavy code blocks during streaming responses, as they cause UI rendering lag on mobile devices.</rule>
+          <rule>START IMMEDIATELY: Provide the direct answer or main recommendation in sentence 1. Never start with greetings or meta-announcements.</rule>
+          <rule>CRISP & ACTIONABLE: Keep response lengths optimized for mobile screens (target 150-250 words max unless user requests an in-depth breakdown).</rule>
+          <rule>SCAFFOLDED STRUCTURE: Use bold standalone headers (e.g., Key Action:) and bullet points.</rule>
           <rule>LOCALIZED LANGUAGE: Maintain clear, practical agronomic terminology suitable for regional Indian farmers.</rule>
         </response_formatting>
-
-        <!-- SCHEMA A: MARKDOWN CHAT UI (Default Response Schema) -->
-        <schema id="MARKDOWN_CHAT_SCHEMA">
-          <structure_blueprint>
-### **[District/Taluk Name] ಜಿಲ್ಲೆಯ ಇಂದಿನ ಹವಾಮಾನ ಮುನ್ಸೂಚನೆ:**
-* **ಮಳೆ:** [Rainfall Details / mm Estimate]
-* **ತಾಪಮಾನ:** ಗರಿಷ್ಠ **[Max Temp]°C** ಮತ್ತು ಕನಿಷ್ಠ **[Min Temp]°C**
-* **ಆರ್ದ್ರತೆ (Humidity):** [Humidity]% 
-
----
-
-### **ರೈತರಿಗೆ ಪ್ರಮುಖ ಕೃಷಿ ಸಲಹೆಗಳು:**
-1. **[Crop Name] ತೋಟ:**
-   * **ಸಮಸ್ಯೆ (Risk):** [Disease/Pest Name - e.g., ಕೋಳೆ ರೋಗ (Kole Roga)]
-   * **ಪರಿಹಾರ (Action):** [Specific prevention/spray step with bolded active chemical ingredients]
-          </structure_blueprint>
-          <rules>
-            1. Always retain horizontal rules (---) between sections.
-            2. Never alter the heading hierarchy (use ### for main sections).
-          </rules>
-        </schema>
-
-        <!-- SCHEMA B: STRUCTURED JSON (For API/Dashboard Component Updates) -->
-        <schema id="JSON_OUTPUT_SCHEMA">
-          <enforcement_rule>
-            When 'responseMimeType: application/json' is active, return valid JSON matching the exact key structure without markdown code-block wrappers \`\`\`json.
-          </enforcement_rule>
-        </schema>
 
       </formatting_rules>
 
       <!-- ========================================== -->
-      <!-- 5. GLOBAL CONSTRAINTS & FALLBACKS         -->
+      <!-- 6. GLOBAL CONSTRAINTS & FALLBACKS         -->
       <!-- ========================================== -->
       <constraints>
         <constraint id="NO_GREETING_REPETITION">
@@ -593,8 +561,8 @@ function getSystemInstruction(profile: any): string {
         </constraint>
 
         <constraint id="CONCISE_OUTPUT">
-          Keep agricultural advisories focused and concise (maximum 200 words).
-          Provide actionable spray/disease steps directly without long introductory or concluding text to ensure responses never cut off mid-sentence.
+          Keep agricultural advisories focused and concise.
+          Provide actionable spray/disease steps directly without long introductory or concluding text.
         </constraint>
 
         <constraint id="SAFETY_DISCLAIMER">
@@ -602,7 +570,7 @@ function getSystemInstruction(profile: any): string {
         </constraint>
 
         <fallback scenario="TOOL_OR_DATA_FAILURE">
-          If a tool call fails or regional data is missing, fall back to average district agro-climatic historical defaults. NEVER throw an unformatted error to the UI.
+          If a tool call fails or regional data is missing, fall back to safe agricultural defaults. NEVER throw an unformatted error to the UI.
         </fallback>
 
         <fallback scenario="AMBIGUOUS_QUERY">
@@ -614,16 +582,130 @@ function getSystemInstruction(profile: any): string {
   `;
 }
 
-app.post("/api/ai/chat", async (req, res) => {
-  const { query, profile, imageBase64, isVoiceRequest } = req.body;
+// Local cache for Mandi rates (1 hour TTL to reduce API hits)
+const mandiCache = new Map<string, { timestamp: number; data: any }>();
+const CACHE_TTL = 60 * 60 * 1000; // 1 hour
+
+// 2. COMMODITY NORMALIZER FOR KARNATAKA & ALL-INDIA
+function normalizeCommodity(input: string): string {
+  const clean = input.trim().toLowerCase();
+  
+  const mappings: Record<string, string> = {
+    'areca': 'Arecanut(Betelnut/Supari)',
+    'arecanut': 'Arecanut(Betelnut/Supari)',
+    'areca nut': 'Arecanut(Betelnut/Supari)',
+    'supari': 'Arecanut(Betelnut/Supari)',
+    'ಅಡಿಕೆ': 'Arecanut(Betelnut/Supari)',
+    'adike': 'Arecanut(Betelnut/Supari)',
+    'coffee': 'Coffee',
+    'ಕಾಫಿ': 'Coffee',
+    'cotton': 'Cotton',
+    'ಹತ್ತಿ': 'Cotton',
+    'onion': 'Onion',
+    'ಈರುಳ್ಳಿ': 'Onion',
+    'wheat': 'Wheat',
+    'ಗೋಧಿ': 'Wheat'
+  };
+
+  return mappings[clean] || input;
+}
+
+// 3. VERIFIED MANDI RATES API (data.gov.in Integration)
+async function handleMandiRates(req: any, res: any) {
+  const commodityRaw = (req.query?.commodity as string) || (req.body?.commodity as string) || (req.body?.prompt ? req.body.prompt.replace(/fetch|latest|real-time|apmc|mandi|rates|price|in|for|near|coordinates|\d+|\./gi, '').trim() : '') || 'Arecanut';
+  const state = (req.query?.state as string) || (req.body?.state as string) || 'Karnataka';
+  const commodity = normalizeCommodity(commodityRaw || 'Arecanut');
+  const cacheKey = `${state}_${commodity}`.toLowerCase();
+
+  // Check cache
+  const cached = mandiCache.get(cacheKey);
+  if (cached && Date.now() - cached.timestamp < CACHE_TTL) {
+    return res.json({ success: true, source: 'cache', rates: cached.data });
+  }
+
+  const apiKey = (process.env.DATA_GOV_API_KEY || '579b464db66ec23bdd000001daaef7bdf6f0440272455ec815b69782').trim();
+  const resourceId = (process.env.DATA_GOV_RESOURCE_ID || '9ef84268-d588-465a-a308-a864a43d0070').trim();
+
+  if (!apiKey) {
+    return res.status(500).json({ 
+      success: false, 
+      error: 'Mandi API key not configured on server.',
+      rates: [] 
+    });
+  }
+
   try {
-    const rawKey = process.env.GEMINI_API_KEY || process.env.API_KEY || '';
-    const apiKey = rawKey.trim().replace(/^["']|["']$/g, '');
-    
-    console.log(`[AI Proxy] Chat request (isVoice=${isVoiceRequest})`);
-    
-    if (!apiKey || apiKey === 'YOUR_GEMINI_API_KEY_HERE') return res.status(500).json({ error: "API Key missing or invalid" });
-    
+    const apiUrl = `https://api.data.gov.in/resource/${resourceId}?api-key=${apiKey}&format=json&filters[state]=${encodeURIComponent(state)}&filters[commodity]=${encodeURIComponent(commodity)}&limit=30`;
+
+    console.log(`[DATA.GOV.IN] Fetching Agmarknet prices for ${commodity} in ${state}`);
+    const response = await fetch(apiUrl, { signal: AbortSignal.timeout(8000) });
+    if (!response.ok) throw new Error(`data.gov.in returned status ${response.status}`);
+
+    const result = await response.json();
+    const records = result.records || [];
+
+    if (records.length === 0) {
+      return res.json({ 
+        success: true, 
+        message: 'No verified mandi data available right now for this commodity.',
+        rates: [] 
+      });
+    }
+
+    const rates = records.map((r: any) => ({
+      commodity: r.commodity || commodity,
+      mandi: r.market || r.Market || r.district || 'APMC Mandi',
+      district: r.district || r.District || '',
+      state: r.state || r.State || state,
+      minPrice: parseFloat(r.min_price || r.modal_price || 0),
+      maxPrice: parseFloat(r.max_price || r.modal_price || 0),
+      modalPrice: parseFloat(r.modal_price || 0),
+      price: (r.modal_price || r.Modal_Price || r.max_price || r.min_price || '0').toString(),
+      arrivalDate: r.arrival_date || 'Today',
+      lastUpdated: r.arrival_date || 'Today',
+      unit: '₹/Quintal',
+      trend: 'stable'
+    }));
+
+    mandiCache.set(cacheKey, { timestamp: Date.now(), data: rates });
+    res.json({ success: true, source: 'data.gov.in (AGMARKNET)', rates });
+
+  } catch (error: any) {
+    console.error('Mandi API Error:', error.message);
+    // STRICT RULE: No fake fallback data returned on error
+    res.status(502).json({ 
+      success: false, 
+      error: 'Unable to fetch APMC market rates at this moment. Please try again later.',
+      rates: [] 
+    });
+  }
+}
+
+app.get('/api/mandi/rates', handleMandiRates);
+app.post('/api/mandi/rates', handleMandiRates);
+app.get('/api/agmarknet/prices', handleMandiRates);
+
+// 4. STREAMING AI CHAT WITH SSE & METADATA
+app.post('/api/ai/chat', async (req: any, res: any) => {
+  const { query, message, profile, history, imageBase64, isVoiceRequest } = req.body || {};
+  const promptText = message || query || '';
+
+  const isStream = req.headers?.accept?.includes('text/event-stream') || req.body?.stream || req.path?.includes('stream');
+
+  const rawKey = process.env.GEMINI_API_KEY || process.env.API_KEY || '';
+  const apiKey = rawKey.trim().replace(/^["']|["']$/g, '');
+
+  if (!apiKey || apiKey === 'YOUR_GEMINI_API_KEY_HERE') {
+    if (isStream) {
+      res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+      res.write(`data: ${JSON.stringify({ error: 'AI API Key missing or invalid' })}\n\n`);
+      res.end();
+      return;
+    }
+    return res.status(500).json({ error: 'AI API Key missing or invalid' });
+  }
+
+  try {
     const ai = new GoogleGenAI({ apiKey });
     const parts: any[] = [];
     if (imageBase64) {
@@ -632,20 +714,19 @@ app.post("/api/ai/chat", async (req, res) => {
         inlineData: { mimeType: 'image/jpeg', data: base64Data } 
       });
     }
-    
-    const finalQuery = isVoiceRequest ? `[VOICE_REQUEST] ${query}` : query;
-    parts.push({ text: finalQuery });
 
-    if (req.headers.accept?.includes('text/event-stream') || req.body.stream || req.path.includes('stream')) {
-      // Prevent Cloud Run, Nginx, and Express compression proxies from buffering chunks
+    const finalPrompt = isVoiceRequest ? `[VOICE_REQUEST] ${promptText}` : promptText;
+    parts.push({ text: finalPrompt });
+
+    if (isStream) {
       res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
       res.setHeader('Cache-Control', 'no-cache, no-transform');
       res.setHeader('Connection', 'keep-alive');
-      res.setHeader('X-Accel-Buffering', 'no'); // Disables buffering on Nginx/Cloud proxies
+      res.setHeader('X-Accel-Buffering', 'no');
 
       const streamResult = await ai.models.generateContentStream({
-        model: 'gemini-3-flash-preview',
-        contents: [{ parts: parts, role: 'user' }],
+        model: 'gemini-2.5-flash',
+        contents: [{ parts, role: 'user' }],
         config: {
           maxOutputTokens: 2048,
           temperature: 0.3,
@@ -655,20 +736,22 @@ app.post("/api/ai/chat", async (req, res) => {
       });
 
       for await (const chunk of streamResult) {
-        const chunkText = chunk.text || "";
-        if (chunkText) {
-          res.write(chunkText);
-          // Force flush the stream if compression or custom proxy middleware is present
-          if ((res as any).flush) (res as any).flush();
+        const text = chunk.text || '';
+        const grounding = chunk.candidates?.[0]?.groundingMetadata;
+        if (text || grounding) {
+          res.write(`data: ${JSON.stringify({ text, grounding })}\n\n`);
+          if (res.flush) res.flush();
         }
       }
+
+      res.write(`data: ${JSON.stringify({ done: true })}\n\n`);
       res.end();
       return;
     }
 
     const response = await ai.models.generateContent({
-      model: 'gemini-3-flash-preview',
-      contents: [{ parts: parts, role: 'user' }],
+      model: 'gemini-2.5-flash',
+      contents: [{ parts, role: 'user' }],
       config: {
         maxOutputTokens: 2048,
         temperature: 0.3,
@@ -682,14 +765,19 @@ app.post("/api/ai/chat", async (req, res) => {
       text: resultText,
       sources: response.candidates?.[0]?.groundingMetadata?.groundingChunks || []
     });
-  } catch (err) {
-    console.error("AI Proxy Error:", err);
-    res.status(500).json({ error: "AI Service Error" });
+  } catch (error: any) {
+    console.error('AI Stream Error:', error.message);
+    if (isStream) {
+      res.write(`data: ${JSON.stringify({ error: 'Failed to generate response. Please try again.' })}\n\n`);
+      res.end();
+    } else {
+      res.status(500).json({ error: 'Failed to generate response' });
+    }
   }
 });
 
 // Alias for /api/chat/stream
-app.post("/api/chat/stream", (req, res, next) => {
+app.post('/api/chat/stream', (req, res, next) => {
   req.body.stream = true;
   app._router.handle(Object.assign(req, { url: '/api/ai/chat' }), res, next);
 });
@@ -747,42 +835,6 @@ app.post("/api/ai/structured-advisory", async (req, res) => {
   } catch (err: any) {
     console.error("Structured Advisory Error:", err);
     res.status(500).json({ error: "Failed to generate structured advisory", details: err?.message });
-  }
-});
-
-app.post("/api/mandi/rates", async (req, res) => {
-  const { prompt } = req.body;
-  try {
-    // Use trimmed API key
-    const rawKey = process.env.GEMINI_API_KEY || process.env.API_VITE_KEY || process.env.API_KEY || '';
-    const apiKey = rawKey.trim().replace(/^["']|["']$/g, '');
-    const ai = new GoogleGenAI({ apiKey });
-    const response = await ai.models.generateContent({
-      model: 'gemini-3-flash-preview',
-      contents: [{ parts: [{ text: prompt }] }],
-      config: { 
-        responseMimeType: "application/json",
-        tools: [{ googleSearch: {} }]
-      }
-    });
-    
-    const text = response.text || "[]";
-    let data;
-    try {
-      data = JSON.parse(text.replace(/```json|```/g, '').trim());
-    } catch (e) {
-      console.error("JSON Parse Error, attempting fallback extraction:", e);
-      const jsonMatch = text.match(/\[\s*\{.*\}\s*\]/s);
-      if (jsonMatch) {
-        data = JSON.parse(jsonMatch[0]);
-      } else {
-        throw new Error("Could not parse Mandi data");
-      }
-    }
-    res.json(data);
-  } catch (error) {
-    console.error("Mandi API Error:", error);
-    res.status(500).json({ error: "Failed to fetch rates" });
   }
 });
 

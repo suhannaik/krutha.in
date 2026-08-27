@@ -6,6 +6,8 @@ import { FarmerProfile, ChatMessage, AdBanner } from '../types';
 import { BottomNavigation } from './BottomNavigation';
 import { useBufferedStream } from '../hooks/useBufferedStream';
 import { ChatBubble } from './ChatBubble';
+import { dbPromise } from '../src/utils/offlineDb';
+import { classifyDiseaseOffline } from '../src/services/localDiseaseScanner';
 import { 
   PaperAirplaneIcon, 
   PhotoIcon, 
@@ -15,7 +17,8 @@ import {
   MicrophoneIcon,
   SpeakerWaveIcon,
   ChartBarIcon,
-  CloudIcon
+  CloudIcon,
+  WifiIcon
 } from '@heroicons/react/24/outline';
 
 interface ChatInterfaceProps {
@@ -39,13 +42,30 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState('');
   const [isLoading, setIsLoading] = useState(false);
+  const [statusText, setStatusText] = useState('Krutha is thinking...');
   const [isListening, setIsListening] = useState(false);
   const [voiceAssistEnabled, setVoiceAssistEnabled] = useState(profile.voiceAssistEnabled ?? false);
   const [generatingVideo, setGeneratingVideo] = useState(false);
   const [selectedImage, setSelectedImage] = useState<string | null>(null);
 
+  const [isOnline, setIsOnline] = useState(typeof navigator !== 'undefined' ? navigator.onLine : true);
   const { streamedText, pushChunk, resetStream } = useBufferedStream();
   const activeModelMessageIdRef = useRef<string | null>(null);
+  const abortControllerRef = useRef<AbortController | null>(null);
+
+  // Monitor network status
+  useEffect(() => {
+    const handleOnline = () => setIsOnline(true);
+    const handleOffline = () => setIsOnline(false);
+
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, []);
 
   // Synchronize batched streamedText into the active model message
   useEffect(() => {
@@ -151,21 +171,101 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({
 
   const handleSend = async (customInput?: string) => {
     const textToSend = customInput || input;
-    if (!textToSend.trim() && !selectedImage) return;
+    const currentSelectedImage = selectedImage;
+    if (!textToSend.trim() && !currentSelectedImage) return;
+    if (isLoading) return;
 
     onSearch(textToSend);
 
+    const userMsgId = Date.now().toString();
+    const currentlyOnline = navigator.onLine;
+
     const userMessage: ChatMessage = {
-      id: Date.now().toString(),
+      id: userMsgId,
       role: 'user',
       text: textToSend,
-      image: selectedImage || undefined
+      image: currentSelectedImage || undefined,
+      status: currentlyOnline ? 'synced' : 'pending'
     };
 
     setMessages(prev => [...prev, userMessage]);
     setInput('');
     setSelectedImage(null);
+
+    // 1. Save user action instantly to local IndexedDB (Optimistic Update)
+    try {
+      const db = await dbPromise;
+      await db.put('chat_messages', {
+        id: userMsgId,
+        role: 'user',
+        text: textToSend,
+        imageUri: currentSelectedImage || undefined,
+        status: currentlyOnline ? 'synced' : 'pending',
+        timestamp: Date.now()
+      });
+    } catch (e) {
+      console.warn('IndexedDB save failed:', e);
+    }
+
+    // --- OFFLINE EXECUTION PATH ---
+    if (!currentlyOnline) {
+      setIsLoading(true);
+      setStatusText('Running offline edge AI diagnosis...');
+
+      let localResponseText = "⚠️ You are offline. Saved your message to sync when connection restores.";
+
+      if (currentSelectedImage) {
+        try {
+          const img = document.createElement('img');
+          img.src = currentSelectedImage;
+          await new Promise((resolve, reject) => {
+            img.onload = resolve;
+            img.onerror = reject;
+          });
+
+          const result = await classifyDiseaseOffline(img);
+
+          localResponseText = `[Offline Local AI Diagnosis]\n` +
+            `• Detected Condition: ${result.disease}\n` +
+            `• Confidence: ${result.confidence}%\n\n` +
+            `💡 Immediate Offline Tip: Remove affected leaves and avoid overhead watering. Full diagnosis will re-sync with Gemini when online.`;
+        } catch (e) {
+          console.error('Offline disease scan failed:', e);
+          localResponseText = "⚠️ You are offline. Could not run local ML scan. Message saved for online sync.";
+        }
+      }
+
+      const offlineModelMsgId = (Date.now() + 1).toString();
+      const offlineModelMessage: ChatMessage = {
+        id: offlineModelMsgId,
+        role: 'model',
+        text: localResponseText,
+        isOffline: true,
+        status: 'local_only',
+        sources: []
+      };
+
+      try {
+        const db = await dbPromise;
+        await db.put('chat_messages', {
+          id: offlineModelMsgId,
+          role: 'model',
+          text: localResponseText,
+          status: 'local_only',
+          timestamp: Date.now() + 1
+        });
+      } catch (e) {
+        console.warn('IndexedDB save failed:', e);
+      }
+
+      setMessages(prev => [...prev, offlineModelMessage]);
+      setIsLoading(false);
+      return;
+    }
+
+    // --- ONLINE EXECUTION PATH ---
     setIsLoading(true);
+    setStatusText('Krutha is thinking...');
 
     // Save search history
     const updatedSearches = Array.from(new Set([textToSend, ...(profile.lastSearches || [])])).slice(0, 5);
@@ -174,6 +274,31 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ...profile, lastSearches: updatedSearches })
     });
+
+    // Setup 30-Second Timeout AbortController
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+    }
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
+    const timeoutId = setTimeout(() => {
+      setStatusText('Still searching APMC and agricultural database...');
+    }, 10000);
+
+    const maxTimeoutId = setTimeout(() => {
+      controller.abort();
+      setIsLoading(false);
+      setMessages(prev => [
+        ...prev,
+        {
+          id: (Date.now() + 1).toString(),
+          role: 'model',
+          text: '⚠️ Response timed out. Krutha could not establish a stable connection. Please click retry.',
+          sources: []
+        }
+      ]);
+    }, 30000);
 
     let accumulatedText = '';
     let finalResponse: any = null;
@@ -186,7 +311,13 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({
       const isVoice = !!customInput?.startsWith("[VOICE]") || isListening;
       const cleanInput = isVoice ? textToSend.replace("[VOICE]", "").trim() : textToSend;
 
-      const stream = gemini.current.getDeepAnswerStream(cleanInput, profile, userMessage.image, isVoice);
+      const stream = gemini.current.getDeepAnswerStream(
+        cleanInput, 
+        profile, 
+        userMessage.image, 
+        isVoice,
+        controller.signal
+      );
       
       for await (const chunk of stream) {
         const chunkText = chunk.text || "";
@@ -194,13 +325,16 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({
         finalResponse = chunk;
 
         if (!modelMessageId) {
-          // First chunk: create the model message and hide loading indicator
+          // First chunk: clear timeouts, create the model message and hide loading indicator immediately
+          clearTimeout(timeoutId);
+          clearTimeout(maxTimeoutId);
           modelMessageId = (Date.now() + 1).toString();
           activeModelMessageIdRef.current = modelMessageId;
           const initialModelMessage: ChatMessage = {
             id: modelMessageId,
             role: 'model',
             text: chunkText,
+            status: 'synced',
             sources: []
           };
           setMessages(prev => [...prev, initialModelMessage]);
@@ -214,6 +348,8 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({
 
       // If stream finished without any chunks arriving
       if (!modelMessageId) {
+        clearTimeout(timeoutId);
+        clearTimeout(maxTimeoutId);
         setIsLoading(false);
         if (accumulatedText) {
           modelMessageId = (Date.now() + 1).toString();
@@ -222,13 +358,16 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({
             id: modelMessageId,
             role: 'model',
             text: accumulatedText,
+            status: 'synced',
             sources: []
           }]);
         }
       }
 
       // After stream ends, extract metadata
-      const sources = finalResponse?.candidates?.[0]?.groundingMetadata?.groundingChunks || [];
+      const rawGrounding = finalResponse?.candidates?.[0]?.groundingMetadata;
+      const groundingSources = rawGrounding?.groundingChunks || [];
+      const searchQueries = rawGrounding?.webSearchQueries || [];
       
       if (modelMessageId) {
         // Parse Structured Footer
@@ -262,6 +401,16 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({
           processedText = processedText.replace(/\[VIDEO_PROMPT:\s*[^\]]+\]/i, '').trim();
         }
 
+        const parsedSources = groundingSources.length > 0
+          ? groundingSources.map((s: any) => ({
+              title: s.web?.title || s.maps?.title || 'APMC/Official Data',
+              uri: s.web?.uri || s.maps?.uri || '#'
+            }))
+          : searchQueries.map((q: string) => ({
+              title: `Search: ${q}`,
+              uri: `https://www.google.com/search?q=${encodeURIComponent(q)}`
+            }));
+
         setMessages(prev => prev.map(m => 
           m.id === modelMessageId ? { 
             ...m, 
@@ -270,12 +419,24 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({
             pdfUrl,
             moreInfo,
             videoPrompt,
-            sources: sources.map((s: any) => ({
-              title: s.web?.title || s.maps?.title || 'APMC/Official Data',
-              uri: s.web?.uri || s.maps?.uri || '#'
-            }))
+            status: 'synced',
+            sources: parsedSources
           } : m
         ));
+
+        // Save completed response to IndexedDB
+        try {
+          const db = await dbPromise;
+          await db.put('chat_messages', {
+            id: modelMessageId,
+            role: 'model',
+            text: processedText,
+            status: 'synced',
+            timestamp: Date.now()
+          });
+        } catch (e) {
+          console.warn('IndexedDB save failed:', e);
+        }
 
         if (voiceAssistEnabled) {
           handleSpeak(processedText);
@@ -283,6 +444,10 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({
       }
 
     } catch (err: any) {
+      if (err.name === 'AbortError') {
+        console.warn('Chat request aborted by user or timeout');
+        return;
+      }
       console.error(err);
       setIsLoading(false);
       const errorId = Date.now().toString();
@@ -290,8 +455,8 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({
       let errorMessage = "Sorry, I encountered an error. Please try again.";
       if (err.message?.includes("API Key missing or invalid")) {
         errorMessage = "⚠️ AI Guru is currently offline due to an invalid API Key. Please check your Google Cloud deployment settings.";
-      } else if (err.message?.includes("AI Proxy failed")) {
-        errorMessage = "⚠️ Connection to AI Guru failed. Please check your internet or server status.";
+      } else if (err.message?.includes("AI Proxy failed") || err.message?.includes("Network error")) {
+        errorMessage = "❌ Network error while communicating with Krutha. Please check your internet or server status and try again.";
       }
 
       setMessages(prev => [...prev, { 
@@ -301,6 +466,8 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({
         sources: []
       }]);
     } finally {
+      clearTimeout(timeoutId);
+      clearTimeout(maxTimeoutId);
       setIsLoading(false);
     }
   };
@@ -334,6 +501,23 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({
 
   return (
     <div className="h-full max-w-5xl mx-auto flex flex-col relative px-4 py-4">
+      {/* Offline Status Badge */}
+      {!isOnline && (
+        <motion.div 
+          initial={{ opacity: 0, y: -10 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="mb-3 px-4 py-2.5 bg-amber-500/10 dark:bg-amber-950/40 border border-amber-500/20 rounded-2xl flex items-center justify-between gap-3 text-xs font-bold text-amber-700 dark:text-amber-300 shadow-sm"
+        >
+          <div className="flex items-center gap-2">
+            <WifiIcon className="w-4 h-4 text-amber-600 animate-pulse" />
+            <span>Offline Mode Active: Local Edge AI & IndexedDB active</span>
+          </div>
+          <span className="text-[10px] uppercase font-black tracking-wider px-2 py-0.5 bg-amber-500/20 rounded-md">
+            Local Only
+          </span>
+        </motion.div>
+      )}
+
       {/* Top Ad Banner */}
       {activeAds.filter(ad => ad.position === 'top').map(ad => (
         <motion.a
@@ -453,13 +637,13 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({
         
         {isLoading && (
           <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="flex justify-start">
-            <div className="bg-white rounded-full px-6 py-4 shadow-lg border border-stone-100 flex items-center gap-3">
+            <div className="bg-white rounded-2xl px-5 py-3.5 shadow-lg border border-stone-100 flex items-center gap-3">
               <div className="flex gap-1.5">
-                <motion.div animate={{ scale: [1, 1.5, 1] }} transition={{ repeat: Infinity, duration: 1 }} className="w-2 h-2 bg-green-600 rounded-full" />
-                <motion.div animate={{ scale: [1, 1.5, 1] }} transition={{ repeat: Infinity, duration: 1, delay: 0.2 }} className="w-2 h-2 bg-green-600 rounded-full" />
-                <motion.div animate={{ scale: [1, 1.5, 1] }} transition={{ repeat: Infinity, duration: 1, delay: 0.4 }} className="w-2 h-2 bg-green-600 rounded-full" />
+                <motion.div animate={{ scale: [1, 1.5, 1] }} transition={{ repeat: Infinity, duration: 1 }} className="w-2.5 h-2.5 bg-green-600 rounded-full" />
+                <motion.div animate={{ scale: [1, 1.5, 1] }} transition={{ repeat: Infinity, duration: 1, delay: 0.2 }} className="w-2.5 h-2.5 bg-green-600 rounded-full" />
+                <motion.div animate={{ scale: [1, 1.5, 1] }} transition={{ repeat: Infinity, duration: 1, delay: 0.4 }} className="w-2.5 h-2.5 bg-green-600 rounded-full" />
               </div>
-              <span className="text-sm font-bold text-stone-500 uppercase tracking-widest">...</span>
+              <span className="text-xs font-semibold text-stone-600 tracking-wide">{statusText}</span>
             </div>
           </motion.div>
         )}

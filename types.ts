@@ -49,6 +49,8 @@ export interface ChatMessage {
   moreInfo?: string;
   videoPrompt?: string;
   sources?: Array<{ title: string; uri: string }>;
+  isOffline?: boolean;
+  status?: 'pending' | 'synced' | 'local_only';
 }
 
 export interface AppNotification {

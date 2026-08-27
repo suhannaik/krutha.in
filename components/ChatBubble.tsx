@@ -45,6 +45,13 @@ export const ChatBubble = React.memo(function ChatBubble({
           </div>
         )}
         
+        {(message.isOffline || message.status === 'local_only' || message.status === 'pending') && (
+          <div className="mb-2.5 inline-flex items-center gap-1.5 px-2.5 py-1 bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20 rounded-xl text-[10px] font-black uppercase tracking-wider">
+            <span>⚡ Offline Mode</span>
+            {message.status === 'pending' && <span className="opacity-75">• Sync pending</span>}
+          </div>
+        )}
+
         <div className="whitespace-pre-wrap leading-relaxed font-medium chat-content text-sm">
           {message.text}
         </div>

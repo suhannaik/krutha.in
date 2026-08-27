@@ -20,6 +20,7 @@ export default defineConfig(({ mode }) => {
           registerType: 'autoUpdate',
           includeAssets: ['logo.png', 'logo.svg'],
           workbox: {
+            maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
             globPatterns: ['**/*.{js,css,html,ico,png,svg}'],
             navigateFallbackDenylist: [/^\/api/],
             runtimeCaching: [
