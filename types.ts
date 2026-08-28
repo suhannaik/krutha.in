@@ -73,6 +73,8 @@ export interface AdBanner {
 
 export interface AdminStats {
   totalUsers: number;
+  activeUsers?: number;
+  totalQueries?: number;
   activeAds: number;
   totalNotifications: number;
   systemHealth?: 'optimal' | 'degraded' | 'down';
