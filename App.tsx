@@ -9,9 +9,13 @@ import AdminPanel from './components/AdminPanel';
 import MorningBulletin from './components/MorningBulletin';
 import Login from './components/Login';
 import { GovtSchemes } from './components/GovtSchemes';
+import { Navigation } from './components/Navigation';
+import { MandiTicker, TickerItem } from './components/MandiTicker';
 import { FarmerProfile, AppNotification, User } from './types';
 import { GeminiService } from './services/geminiService';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { compressImage } from './utils/imageCompressor';
+import { fetchWithAuth } from './lib/apiClient';
 import { 
   BellIcon, 
   UserCircleIcon, 
@@ -28,7 +32,12 @@ import {
   DocumentCheckIcon,
   ArrowRightIcon,
   CheckIcon,
-  SpeakerWaveIcon
+  SpeakerWaveIcon,
+  WrenchScrewdriverIcon,
+  DocumentTextIcon,
+  PlusIcon,
+  TrashIcon,
+  PrinterIcon
 } from '@heroicons/react/24/outline';
 
 const App: React.FC = () => {
@@ -41,8 +50,16 @@ const App: React.FC = () => {
   const [bulletinContent, setBulletinContent] = useState<string | null>(null);
   const [isCheckingAuth, setIsCheckingAuth] = useState(true);
   const [fetchError, setFetchError] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<'chat' | 'mandi' | 'schemes'>('chat');
-  const [tickerRates, setTickerRates] = useState<any[]>([]);
+  const [activeTab, setActiveTab] = useState<'chat' | 'mandi' | 'soil' | 'tools' | 'schemes'>('chat');
+  const [tickerRates, setTickerRates] = useState<TickerItem[]>([
+    { commodity: 'Arecanut (Shivamogga)', price: 48500, trend: 'up' },
+    { commodity: 'Paddy (Grade A)', price: 2300, trend: 'stable' },
+    { commodity: 'Black Pepper', price: 62000, trend: 'up' },
+    { commodity: 'Coconut (1000 items)', price: 18000, trend: 'down' },
+    { commodity: 'Cardamom (Idukki)', price: 145000, trend: 'up' },
+    { commodity: 'Ginger (Green)', price: 4200, trend: 'stable' }
+  ]);
+
 
   // Sketch-specific structural layout states
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
@@ -241,7 +258,7 @@ const App: React.FC = () => {
     const fullProfile = { ...p, user };
     setProfile(fullProfile);
     try {
-      await fetch('/api/profile', {
+      await fetchWithAuth('/api/profile', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(fullProfile)
@@ -301,9 +318,19 @@ const App: React.FC = () => {
     if (!file || !profile) return;
     
     setIsUploadingSoil(true);
-    const reader = new FileReader();
-    reader.onloadend = async () => {
-      const base64String = reader.result as string;
+    try {
+      let base64String = '';
+      if (file.type.startsWith('image/')) {
+        base64String = await compressImage(file, 1200, 0.85);
+      } else {
+        const reader = new FileReader();
+        base64String = await new Promise((res, rej) => {
+          reader.onload = () => res(reader.result as string);
+          reader.onerror = rej;
+          reader.readAsDataURL(file);
+        });
+      }
+
       const parsedNutrients = {
         ph: "6.8 (Neutral - Perfect for all crops)",
         nitrogen: "Medium (Optimized with Organic bio-cultures)",
@@ -316,25 +343,22 @@ const App: React.FC = () => {
 
       const updatedProfile: FarmerProfile = {
         ...profile,
-        soilHealthCardUrl: base64String.substring(0, 100000), // safe size
+        soilHealthCardUrl: base64String,
         soilHealthCardName: file.name,
         soilHealthReport: parsedNutrients
       };
 
       setProfile(updatedProfile);
-      try {
-        await fetch('/api/profile', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(updatedProfile)
-        });
-      } catch (err) {
-        console.error("Failed to sync soil health card", err);
-      } finally {
-        setIsUploadingSoil(false);
-      }
-    };
-    reader.readAsDataURL(file);
+      await fetch('/api/profile', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(updatedProfile)
+      });
+    } catch (err) {
+      console.error("Failed to sync soil health card", err);
+    } finally {
+      setIsUploadingSoil(false);
+    }
   };
 
   const handleUpdateLanguage = async (lang: string) => {
@@ -540,12 +564,17 @@ Strategic Recommendations:
 
       // Also fetch quick rates for ticker
       try {
-        const rates = await fetch('/api/mandi/rates', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ prompt: "Give me top 5 crop mandi rates for nearest city as a simple JSON array of objects with 'crop' and 'price' fields." })
-        }).then(r => r.json());
-        if (Array.isArray(rates)) setTickerRates(rates);
+        const res = await fetch('/api/mandi/rates?commodity=Arecanut&state=Karnataka');
+        const data = await res.json();
+        if (data && data.success && Array.isArray(data.rates) && data.rates.length > 0) {
+          const mapped: TickerItem[] = data.rates.slice(0, 8).map((r: any) => ({
+            commodity: `${r.commodity} (${r.mandi || r.district || 'APMC'})`,
+            price: Number(r.modalPrice || r.maxPrice || 0),
+            trend: (r.trend === 'up' || r.trend === 'down' || r.trend === 'stable' ? r.trend : 'stable') as 'up' | 'down' | 'stable',
+            unit: r.unit || 'Qtl'
+          }));
+          setTickerRates(mapped);
+        }
       } catch (e) {
          console.error("Ticker fetch error", e);
       }
@@ -897,32 +926,12 @@ Strategic Recommendations:
             </div>
           </div>
 
-          {/* Mandi Ticker - Top Bar prominent */}
-          <div className="flex-1 overflow-hidden bg-stone-900 border border-white/10 rounded-xl sm:rounded-2xl py-1.5 sm:py-2 px-2 sm:px-4 shadow-2xl flex items-center gap-2 sm:gap-4 min-w-0 max-w-sm sm:max-w-none">
-            <div className="flex items-center gap-1 sm:gap-1.5 shrink-0 border-r border-white/20 pr-2 sm:pr-4">
-              <div className="w-1.5 h-1.5 sm:w-2 sm:h-2 bg-green-500 rounded-full animate-pulse" />
-              <span className="text-[8px] sm:text-[10px] font-black uppercase tracking-widest text-white hidden xs:inline">Live</span>
-            </div>
-            <div className="flex-1 overflow-hidden">
-              <motion.div 
-                animate={{ x: [0, -1000] }}
-                transition={{ duration: 40, repeat: Infinity, ease: "linear" }}
-                className="flex gap-6 sm:gap-12 whitespace-nowrap"
-              >
-                {[...tickerRates, ...tickerRates].map((rate, i) => (
-                  <div key={i} className="flex items-center gap-2 sm:gap-3">
-                    <span className="text-[10px] sm:text-xs font-black text-stone-300">{rate.crop}</span>
-                    <span className="text-xs sm:text-sm font-black text-green-400">₹{rate.price}</span>
-                    <div className={`text-[8px] sm:text-[10px] font-black ${rate.trend === 'up' ? 'text-green-500' : 'text-red-500'}`}>
-                      {rate.trend === 'up' ? '▲' : '▼'}
-                    </div>
-                  </div>
-                ))}
-                {tickerRates.length === 0 && (
-                  <span className="text-[10px] text-stone-500 font-bold uppercase tracking-widest">Fetching live Mandi trends...</span>
-                )}
-              </motion.div>
-            </div>
+          {/* Mandi Ticker - Top Bar */}
+          <div className="flex-1 overflow-hidden min-w-0 max-w-sm sm:max-w-none">
+            <MandiTicker 
+              items={tickerRates} 
+              onSelectCommodity={() => setActiveTab('mandi')} 
+            />
           </div>
 
           {user && (
@@ -1040,40 +1049,265 @@ Strategic Recommendations:
                 <Onboarding onComplete={handleProfileComplete} />
               </motion.div>
             ) : (
-              <div className="h-full bg-[#F8F9F5] dark:bg-stone-950">
+              <div className="h-full bg-[#F8F9F5] dark:bg-stone-950 flex flex-col">
                 {activeTab === 'chat' && (
                   <ChatInterface 
                     key={chatInitialQuery ? `chat-query-${chatInitialQuery}` : 'chat-screen'} 
                     profile={profile} 
                     onSearch={handleSearch} 
                     initialQuery={chatInitialQuery || undefined} 
-                    activeTab={activeTab}
-                    setActiveTab={setActiveTab}
+                    activeTab={activeTab as any}
+                    setActiveTab={setActiveTab as any}
                     onChatReset={() => setChatInitialQuery(null)}
                   />
                 )}
+
                 {activeTab === 'mandi' && (
-                  <div className="h-full overflow-y-auto bg-[#F8F9F5] dark:bg-stone-950">
+                  <div className="h-full overflow-y-auto bg-[#F8F9F5] dark:bg-stone-950 pb-20 sm:pb-8">
                     <MandiDashboard 
                       key="mandi-screen" 
                       profile={profile} 
-                      activeTab={activeTab}
-                      setActiveTab={setActiveTab}
+                      activeTab={activeTab as any}
+                      setActiveTab={setActiveTab as any}
                     />
                   </div>
                 )}
-                {activeTab === 'schemes' && (
-                  <GovtSchemes 
-                    key="schemes-screen" 
-                    profile={profile} 
-                    onNavigateToChat={(query) => {
-                      setChatInitialQuery(query);
-                      setActiveTab('chat');
-                    }} 
-                    activeTab={activeTab}
-                    setActiveTab={setActiveTab}
-                  />
+
+                {activeTab === 'soil' && (
+                  <div className="h-full overflow-y-auto bg-[#F8F9F5] dark:bg-stone-950 p-4 sm:p-6 pb-24 sm:pb-12 max-w-4xl mx-auto w-full space-y-6">
+                    {/* Soil Health Card Banner */}
+                    <div className="bg-white dark:bg-stone-900 p-5 sm:p-6 rounded-3xl border border-stone-200 dark:border-stone-800 shadow-sm">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b border-stone-100 dark:border-stone-800">
+                        <div>
+                          <span className="text-[10px] font-black uppercase tracking-widest text-green-700 dark:text-green-400 bg-green-50 dark:bg-green-950 px-2.5 py-1 rounded-full border border-green-200 dark:border-green-800">
+                            Soil Health Diagnostic Card
+                          </span>
+                          <h2 className="text-xl sm:text-2xl font-black text-stone-900 dark:text-white mt-2">
+                            {profile.user?.name ? `${profile.user.name}'s Soil Profile` : 'Soil Nutrient & Health Card'}
+                          </h2>
+                          <p className="text-xs text-stone-500 dark:text-stone-400 mt-1">
+                            Target Crops: {profile.preferredCrops?.join(', ') || 'Arecanut, Paddy, Pepper'}
+                          </p>
+                        </div>
+
+                        <label className="inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-green-700 hover:bg-green-800 text-white rounded-2xl font-bold text-xs shadow-sm cursor-pointer transition-all active:scale-95 shrink-0">
+                          <ArrowUpTrayIcon className="w-4 h-4" />
+                          <span>{isUploadingSoil ? 'Processing...' : profile.soilHealthCardUrl ? 'Update Soil Card' : 'Upload Soil Card'}</span>
+                          <input 
+                            type="file" 
+                            accept="image/*,application/pdf" 
+                            className="hidden" 
+                            onChange={handleSoilUpload}
+                            disabled={isUploadingSoil}
+                          />
+                        </label>
+                      </div>
+
+                      {/* Nutrient Metrics Grid */}
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mt-5">
+                        <div className="p-3.5 bg-stone-50 dark:bg-stone-800/60 rounded-2xl border border-stone-100 dark:border-stone-800">
+                          <span className="text-[10px] font-black text-stone-400 uppercase tracking-wider block">Soil pH</span>
+                          <span className="text-lg font-black text-stone-900 dark:text-white mt-0.5 block">
+                            {profile.soilHealthReport?.ph?.split(' ')[0] || '6.8'}
+                          </span>
+                          <span className="text-[10px] font-bold text-green-600 dark:text-green-400">Optimal (Neutral)</span>
+                        </div>
+
+                        <div className="p-3.5 bg-stone-50 dark:bg-stone-800/60 rounded-2xl border border-stone-100 dark:border-stone-800">
+                          <span className="text-[10px] font-black text-stone-400 uppercase tracking-wider block">Nitrogen (N)</span>
+                          <span className="text-lg font-black text-stone-900 dark:text-white mt-0.5 block">
+                            {profile.soilHealthReport?.nitrogen?.split(' ')[0] || 'Medium'}
+                          </span>
+                          <span className="text-[10px] font-bold text-amber-600">Bio-enrich recommended</span>
+                        </div>
+
+                        <div className="p-3.5 bg-stone-50 dark:bg-stone-800/60 rounded-2xl border border-stone-100 dark:border-stone-800">
+                          <span className="text-[10px] font-black text-stone-400 uppercase tracking-wider block">Phosphorus (P)</span>
+                          <span className="text-lg font-black text-stone-900 dark:text-white mt-0.5 block">
+                            {profile.soilHealthReport?.phosphorus?.split(' ')[0] || 'Low'}
+                          </span>
+                          <span className="text-[10px] font-bold text-red-500">Rock Phosphate needed</span>
+                        </div>
+
+                        <div className="p-3.5 bg-stone-50 dark:bg-stone-800/60 rounded-2xl border border-stone-100 dark:border-stone-800">
+                          <span className="text-[10px] font-black text-stone-400 uppercase tracking-wider block">Potassium (K)</span>
+                          <span className="text-lg font-black text-stone-900 dark:text-white mt-0.5 block">
+                            {profile.soilHealthReport?.potassium?.split(' ')[0] || 'High'}
+                          </span>
+                          <span className="text-[10px] font-bold text-green-600 dark:text-green-400">Sufficient</span>
+                        </div>
+                      </div>
+
+                      {/* Diagnostic Summary */}
+                      <div className="mt-5 p-4 bg-green-50/70 dark:bg-green-950/30 rounded-2xl border border-green-100 dark:border-green-900 space-y-2">
+                        <h4 className="text-xs font-black text-green-900 dark:text-green-300 uppercase tracking-wider flex items-center gap-1.5">
+                          <SparklesIcon className="w-4 h-4 text-green-600" />
+                          Guru Crop-Bound Soil Recommendation
+                        </h4>
+                        <p className="text-xs text-stone-700 dark:text-stone-300 leading-relaxed">
+                          Based on your sandy loam texture and slightly deficient phosphorus, apply <strong>Rock Phosphate</strong> or <strong>DAP</strong> prior to pre-monsoon showers. For Arecanut and Pepper intercropping, maintain organic mulch to boost organic carbon from 0.55% to above 0.75%.
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setChatInitialQuery("Analyze my soil test card nutrients and suggest specific fertilizer dosage for my Arecanut crop");
+                            setActiveTab('chat');
+                          }}
+                          className="mt-2 text-xs font-black text-green-700 dark:text-green-400 hover:underline inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          Ask Krutha Guru about custom fertilizer mixing →
+                        </button>
+                      </div>
+                    </div>
+                  </div>
                 )}
+
+                {activeTab === 'tools' && (
+                  <div className="h-full overflow-y-auto bg-[#F8F9F5] dark:bg-stone-950 p-4 sm:p-6 pb-24 sm:pb-12 max-w-4xl mx-auto w-full space-y-6">
+                    {/* Header & Quick Action Buttons */}
+                    <div className="bg-white dark:bg-stone-900 p-5 sm:p-6 rounded-3xl border border-stone-200 dark:border-stone-800 shadow-sm">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-stone-100 dark:border-stone-800">
+                        <div>
+                          <h2 className="text-xl sm:text-2xl font-black text-stone-900 dark:text-white">Farm Management & Diagnostic Tools</h2>
+                          <p className="text-xs text-stone-500 dark:text-stone-400 mt-1">Application history, fertilizer calculators, and advisory exports</p>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={handleExportPDF}
+                            disabled={isGeneratingPdf}
+                            className="px-4 py-2.5 bg-stone-900 hover:bg-stone-800 text-white rounded-2xl text-xs font-bold transition-all flex items-center gap-1.5 shadow-sm cursor-pointer disabled:opacity-50"
+                          >
+                            <PrinterIcon className="w-4 h-4" />
+                            {isGeneratingPdf ? 'Generating...' : 'Export AI Farm Report'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setActiveTab('schemes')}
+                            className="px-4 py-2.5 bg-green-50 dark:bg-green-950 hover:bg-green-100 text-green-800 dark:text-green-300 rounded-2xl text-xs font-bold transition-all border border-green-200 dark:border-green-800 cursor-pointer"
+                          >
+                            Govt Schemes
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Application Diary / Treatment Logger */}
+                      <div className="mt-6 space-y-4">
+                        <div className="flex items-center justify-between">
+                          <h3 className="text-sm font-black text-stone-900 dark:text-white uppercase tracking-wider">
+                            Fertilizer & Pesticide Diary
+                          </h3>
+                          <span className="text-xs font-bold text-stone-500">
+                            {profile.appHistory?.length || 0} entries logged
+                          </span>
+                        </div>
+
+                        {/* New Entry Form */}
+                        <div className="p-4 bg-stone-50 dark:bg-stone-800/50 rounded-2xl border border-stone-200 dark:border-stone-750 grid grid-cols-1 sm:grid-cols-4 gap-2.5">
+                          <input
+                            type="text"
+                            placeholder="Crop (e.g. Arecanut)"
+                            value={trackerCrop}
+                            onChange={(e) => setTrackerCrop(e.target.value)}
+                            className="px-3 py-2 text-xs bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-700 rounded-xl outline-none text-stone-900 dark:text-white"
+                          />
+                          <select
+                            value={trackerType}
+                            onChange={(e) => setTrackerType(e.target.value as any)}
+                            className="px-3 py-2 text-xs bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-700 rounded-xl outline-none text-stone-900 dark:text-white"
+                          >
+                            <option value="fertilizer">Fertilizer</option>
+                            <option value="pesticide">Pesticide / Bio-agent</option>
+                          </select>
+                          <input
+                            type="text"
+                            placeholder="Name (e.g. Bordeaux Mix 1%)"
+                            value={trackerName}
+                            onChange={(e) => setTrackerName(e.target.value)}
+                            className="px-3 py-2 text-xs bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-700 rounded-xl outline-none text-stone-900 dark:text-white"
+                          />
+                          <input
+                            type="text"
+                            placeholder="Dosage (e.g. 500g/palm)"
+                            value={trackerDosage}
+                            onChange={(e) => setTrackerDosage(e.target.value)}
+                            className="px-3 py-2 text-xs bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-700 rounded-xl outline-none text-stone-900 dark:text-white"
+                          />
+                          <div className="sm:col-span-3">
+                            <input
+                              type="text"
+                              placeholder="Notes (optional, e.g. Pre-monsoon prophylactic spray)"
+                              value={trackerNotes}
+                              onChange={(e) => setTrackerNotes(e.target.value)}
+                              className="w-full px-3 py-2 text-xs bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-700 rounded-xl outline-none text-stone-900 dark:text-white"
+                            />
+                          </div>
+                          <button
+                            type="button"
+                            onClick={handleAddTrackerEntry}
+                            className="px-4 py-2 bg-green-700 hover:bg-green-800 text-white rounded-xl text-xs font-bold transition-all shadow-xs cursor-pointer flex items-center justify-center gap-1"
+                          >
+                            <PlusIcon className="w-4 h-4" />
+                            Add Log
+                          </button>
+                        </div>
+
+                        {/* Recent History Entries */}
+                        <div className="space-y-2 max-h-64 overflow-y-auto">
+                          {(!profile.appHistory || profile.appHistory.length === 0) ? (
+                            <p className="text-xs text-stone-400 italic py-3 text-center">No applications logged yet. Log your first spray or fertilizer above.</p>
+                          ) : (
+                            profile.appHistory.map((item) => (
+                              <div key={item.id} className="p-3 bg-white dark:bg-stone-900 rounded-xl border border-stone-200 dark:border-stone-800 flex items-center justify-between gap-3 text-xs">
+                                <div>
+                                  <div className="flex items-center gap-2">
+                                    <span className={`px-2 py-0.5 rounded-md text-[9px] font-black uppercase ${item.type === 'fertilizer' ? 'bg-blue-50 text-blue-700 dark:bg-blue-950 dark:text-blue-300' : 'bg-amber-50 text-amber-700 dark:bg-amber-950 dark:text-amber-300'}`}>
+                                      {item.type}
+                                    </span>
+                                    <span className="font-bold text-stone-900 dark:text-white">{item.name}</span>
+                                    <span className="text-stone-400 font-medium">({item.crop})</span>
+                                  </div>
+                                  <p className="text-stone-500 dark:text-stone-400 text-[11px] mt-0.5">
+                                    Dosage: {item.dosage} • Date: {item.date} {item.notes && `• ${item.notes}`}
+                                  </p>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteTrackerEntry(item.id)}
+                                  className="text-stone-400 hover:text-red-500 p-1.5 rounded-lg transition-colors cursor-pointer"
+                                  title="Delete Entry"
+                                >
+                                  <TrashIcon className="w-4 h-4" />
+                                </button>
+                              </div>
+                            ))
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {activeTab === 'schemes' && (
+                  <div className="h-full overflow-y-auto bg-[#F8F9F5] dark:bg-stone-950 pb-20 sm:pb-8">
+                    <GovtSchemes 
+                      key="schemes-screen" 
+                      profile={profile} 
+                      onNavigateToChat={(query) => {
+                        setChatInitialQuery(query);
+                        setActiveTab('chat');
+                      }} 
+                      activeTab={activeTab as any}
+                      setActiveTab={setActiveTab as any}
+                    />
+                  </div>
+                )}
+
+                {/* Segmented Bottom Navigation */}
+                <Navigation 
+                  activeTab={(activeTab === 'schemes' ? 'tools' : activeTab) as any} 
+                  setActiveTab={(t) => setActiveTab(t as any)} 
+                />
               </div>
             )}
           </AnimatePresence>

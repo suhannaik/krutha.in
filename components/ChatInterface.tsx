@@ -8,6 +8,9 @@ import { useBufferedStream } from '../hooks/useBufferedStream';
 import { ChatBubble } from './ChatBubble';
 import { dbPromise } from '../src/utils/offlineDb';
 import { classifyDiseaseOffline } from '../src/services/localDiseaseScanner';
+import { compressImage } from '../utils/imageCompressor';
+import { enqueueOfflineChat, syncOfflineQueue } from '../utils/offlineQueue';
+import { speakDiagnosticResponse } from '../utils/speechSynthesis';
 import { 
   PaperAirplaneIcon, 
   PhotoIcon, 
@@ -53,19 +56,44 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({
   const activeModelMessageIdRef = useRef<string | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
 
-  // Monitor network status
+  // Monitor network status and auto-replay offline queue on reconnection
   useEffect(() => {
-    const handleOnline = () => setIsOnline(true);
+    const handleOnline = async () => {
+      setIsOnline(true);
+      console.log('[OFFLINE QUEUE] Connection restored. Replaying pending offline messages...');
+      await syncOfflineQueue(async (item) => {
+        try {
+          const res = await fetch('/api/ai/chat', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              query: item.prompt,
+              profile,
+              imageBase64: item.imageDataUri
+            })
+          });
+          return res.ok;
+        } catch (syncErr) {
+          console.error('[OFFLINE QUEUE] Sync replay failed:', syncErr);
+          return false;
+        }
+      });
+    };
     const handleOffline = () => setIsOnline(false);
 
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
 
+    // Initial check on mount
+    if (navigator.onLine) {
+      handleOnline();
+    }
+
     return () => {
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
     };
-  }, []);
+  }, [profile]);
 
   // Synchronize batched streamedText into the active model message
   useEffect(() => {
@@ -203,6 +231,11 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({
         status: currentlyOnline ? 'synced' : 'pending',
         timestamp: Date.now()
       });
+
+      // If offline, enqueue into robust PWA replay queue
+      if (!currentlyOnline) {
+        await enqueueOfflineChat(textToSend, currentSelectedImage || undefined);
+      }
     } catch (e) {
       console.warn('IndexedDB save failed:', e);
     }
@@ -473,21 +506,8 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({
   };
 
   const handleSpeak = async (text: string) => {
-    if ('speechSynthesis' in window) {
-      window.speechSynthesis.cancel();
-      const utterance = new SpeechSynthesisUtterance(text);
-      utterance.rate = 0.9; // Slightly slower for clarity
-      utterance.pitch = 1.0;
-      utterance.lang = profile.language === 'Hindi' ? 'hi-IN' : 'en-IN';
-      window.speechSynthesis.speak(utterance);
-    } else {
-      // Fallback
-      const audioUrl = await gemini.current.speak(text);
-      if (audioUrl) {
-        const audio = new Audio(audioUrl);
-        audio.play();
-      }
-    }
+    const langCode = profile.language === 'Kannada' ? 'kn-IN' : profile.language === 'Hindi' ? 'hi-IN' : 'en-IN';
+    await speakDiagnosticResponse(text, langCode);
   };
 
   const getYouTubeEmbedUrl = (url: string) => {
@@ -692,12 +712,18 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({
             <input 
               type="file" 
               ref={fileInputRef} 
-              onChange={(e) => {
+              onChange={async (e) => {
                 const file = e.target.files?.[0];
                 if (file) {
-                  const reader = new FileReader();
-                  reader.onloadend = () => setSelectedImage(reader.result as string);
-                  reader.readAsDataURL(file);
+                  try {
+                    const compressedBase64 = await compressImage(file, 1080, 0.8);
+                    setSelectedImage(compressedBase64);
+                  } catch (err) {
+                    console.error('Image compression failed, falling back to direct read:', err);
+                    const reader = new FileReader();
+                    reader.onloadend = () => setSelectedImage(reader.result as string);
+                    reader.readAsDataURL(file);
+                  }
                 }
               }} 
               className="hidden" 

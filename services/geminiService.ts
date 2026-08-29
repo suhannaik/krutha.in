@@ -1,5 +1,6 @@
 
 import { FarmerProfile } from "../types";
+import { fetchWithAuth } from "../lib/apiClient";
 
 export class GeminiService {
   async *getDeepAnswerStream(
@@ -10,7 +11,7 @@ export class GeminiService {
     signal?: AbortSignal
   ) {
     try {
-      const response = await fetch('/api/ai/chat', {
+      const response = await fetchWithAuth('/api/ai/chat', {
         method: 'POST',
         headers: { 
           'Content-Type': 'application/json',
@@ -83,7 +84,7 @@ export class GeminiService {
     isVoiceRequest?: boolean
   ): Promise<{ text: string; sources: any[]; videoUrl?: string }> {
     try {
-      const response = await fetch('/api/ai/chat', {
+      const response = await fetchWithAuth('/api/ai/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ query, profile, imageBase64, isVoiceRequest })

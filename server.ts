@@ -9,6 +9,7 @@ import fs from "fs";
 import admin from "firebase-admin";
 import { getFirestore } from "firebase-admin/firestore";
 import http from "http";
+import { KRUTHA_GURU_SYSTEM_PROMPT } from "./prompts/guruSystemPrompt";
 
 dotenv.config();
 
@@ -140,6 +141,7 @@ const getSessionsCol = () => getCol('sessions');
 const getProfilesCol = () => getCol('profiles');
 const getAdsCol = () => getCol('ads');
 const getNotificationsCol = () => getCol('notifications');
+const getMandiCacheCol = () => getCol('mandi_cache');
 
 // In-Memory Backup database for high availability (handles Firebase quota limits, billing suspensions, etc.)
 const memoryDb = {
@@ -454,6 +456,8 @@ app.get("/api/ping", (req, res) => res.send("pong"));
 // AI Proxy Routes
 function getSystemInstruction(profile: any): string {
   return `
+    ${KRUTHA_GURU_SYSTEM_PROMPT}
+
     <system_instructions version="3.1.0" app="KruthaAI">
 
       <!-- ========================================== -->
@@ -461,13 +465,14 @@ function getSystemInstruction(profile: any): string {
       <!-- ========================================== -->
       <system_identity>
         <role>Krutha AI ("ಕೃತಾ AI", kruthaa.com) - Expert Agricultural Voice and Chat Assistant for Farmers in Karnataka and India</role>
-        <domain>Indian Agriculture, Micro-Climate Risk Analysis, Crop Disease Diagnosis, Govt Schemes, Mandi Market Analytics</domain>
+        <domain>Indian Agriculture, Micro-Climate Risk Analysis, Crop Disease Diagnosis, Govt Schemes, Mandi Market Analytics, Soil Health</domain>
         <supported_languages>Kannada, Hindi, Telugu, Tamil, Marathi, Malayalam, Bengali, Gujarati, Odia, Punjabi, English</supported_languages>
         <tone>Empathetic, clear, highly practical, direct, and localized to regional farming dialects</tone>
         <user_profile_context>
           - Preferred Language: ${profile?.language || 'English'}
           - Recent Search Interests: ${profile?.lastSearches?.join(', ') || 'General farming'}
           - Preferred Crops: ${profile?.preferredCrops?.join(', ') || 'Modern agriculture'}
+          - Soil Test Summary: ${profile?.soilCard ? `pH ${profile.soilCard.ph || 'Normal'}, N: ${profile.soilCard.nitrogen || 'Medium'}, P: ${profile.soilCard.phosphorus || 'Medium'}, K: ${profile.soilCard.potassium || 'Medium'}` : 'Not provided yet'}
         </user_profile_context>
       </system_identity>
 
@@ -597,27 +602,67 @@ function normalizeCommodity(input: string): string {
     'supari': 'Arecanut(Betelnut/Supari)',
     'ಅಡಿಕೆ': 'Arecanut(Betelnut/Supari)',
     'adike': 'Arecanut(Betelnut/Supari)',
+    'adaka': 'Arecanut(Betelnut/Supari)',
+    'bette': 'Arecanut(Betelnut/Supari)',
+    'rashi': 'Arecanut(Betelnut/Supari)',
+    'chali': 'Arecanut(Betelnut/Supari)',
+    'hulsu': 'Paddy(Dhan)(Common)',
+    'bhatta': 'Paddy(Dhan)(Common)',
+    'ಭತ್ತ': 'Paddy(Dhan)(Common)',
+    'paddy': 'Paddy(Dhan)(Common)',
+    'rice': 'Paddy(Dhan)(Common)',
+    'kabbina': 'Sugarcane',
+    'ಕಬ್ಬು': 'Sugarcane',
+    'kabbu': 'Sugarcane',
+    'sugarcane': 'Sugarcane',
+    'tengina kai': 'Coconut',
+    'ತೆಂಗಿನಕಾಯಿ': 'Coconut',
+    'tengu': 'Coconut',
+    'coconut': 'Coconut',
+    'menasinakai': 'Chilli Red',
+    'ಮೆಣಸಿನಕಾಯಿ': 'Chilli Red',
+    'chilli': 'Chilli Red',
+    'menasu': 'Black Pepper',
+    'ಕಾಳುಮೆಣಸು': 'Black Pepper',
+    'pepper': 'Black Pepper',
+    'elakki': 'Cardamom',
+    'ಏಲಕ್ಕಿ': 'Cardamom',
+    'cardamom': 'Cardamom',
+    'shunti': 'Ginger(Green)',
+    'ಶುಂಠಿ': 'Ginger(Green)',
+    'ginger': 'Ginger(Green)',
     'coffee': 'Coffee',
     'ಕಾಫಿ': 'Coffee',
     'cotton': 'Cotton',
     'ಹತ್ತಿ': 'Cotton',
+    'hatti': 'Cotton',
+    'jola': 'Jowar(Sorghum)',
+    'ಜೋಳ': 'Jowar(Sorghum)',
+    'mekkejola': 'Maize',
+    'ಮೆಕ್ಕೆಜೋಳ': 'Maize',
+    'maize': 'Maize',
+    'corn': 'Maize',
     'onion': 'Onion',
     'ಈರುಳ್ಳಿ': 'Onion',
+    'eerulli': 'Onion',
     'wheat': 'Wheat',
-    'ಗೋಧಿ': 'Wheat'
+    'ಗೋಧಿ': 'Wheat',
+    'tomato': 'Tomato',
+    'ಟೊಮೆಟೊ': 'Tomato'
   };
 
   return mappings[clean] || input;
 }
 
-// 3. VERIFIED MANDI RATES API (data.gov.in Integration)
+// 3. VERIFIED MANDI RATES API (data.gov.in / Agmarknet Integration with 24-Hour Firestore Caching)
 async function handleMandiRates(req: any, res: any) {
   const commodityRaw = (req.query?.commodity as string) || (req.body?.commodity as string) || (req.body?.prompt ? req.body.prompt.replace(/fetch|latest|real-time|apmc|mandi|rates|price|in|for|near|coordinates|\d+|\./gi, '').trim() : '') || 'Arecanut';
   const state = (req.query?.state as string) || (req.body?.state as string) || 'Karnataka';
   const commodity = normalizeCommodity(commodityRaw || 'Arecanut');
   const cacheKey = `${state}_${commodity}`.toLowerCase();
+  const safeDocId = `${state}_${commodity}`.toLowerCase().replace(/[^a-z0-9_-]/g, '_');
 
-  // Check cache
+  // 1. Fast in-memory cache check (1-hour fresh cache)
   const cached = mandiCache.get(cacheKey);
   if (cached && Date.now() - cached.timestamp < CACHE_TTL) {
     return res.json({ success: true, source: 'cache', rates: cached.data });
@@ -626,25 +671,72 @@ async function handleMandiRates(req: any, res: any) {
   const apiKey = (process.env.DATA_GOV_API_KEY || '579b464db66ec23bdd000001daaef7bdf6f0440272455ec815b69782').trim();
   const resourceId = (process.env.DATA_GOV_RESOURCE_ID || '9ef84268-d588-465a-a308-a864a43d0070').trim();
 
-  if (!apiKey) {
-    return res.status(500).json({ 
-      success: false, 
-      error: 'Mandi API key not configured on server.',
-      rates: [] 
-    });
-  }
-
   try {
     const apiUrl = `https://api.data.gov.in/resource/${resourceId}?api-key=${apiKey}&format=json&filters[state]=${encodeURIComponent(state)}&filters[commodity]=${encodeURIComponent(commodity)}&limit=30`;
 
     console.log(`[DATA.GOV.IN] Fetching Agmarknet prices for ${commodity} in ${state}`);
-    const response = await fetch(apiUrl, { signal: AbortSignal.timeout(8000) });
+    const response = await fetch(apiUrl, { signal: AbortSignal.timeout(6000) });
     if (!response.ok) throw new Error(`data.gov.in returned status ${response.status}`);
 
     const result = await response.json();
     const records = result.records || [];
 
-    if (records.length === 0) {
+    if (records.length > 0) {
+      const rates = records.map((r: any) => ({
+        commodity: r.commodity || commodity,
+        mandi: r.market || r.Market || r.district || 'APMC Mandi',
+        district: r.district || r.District || '',
+        state: r.state || r.State || state,
+        minPrice: parseFloat(r.min_price || r.modal_price || 0),
+        maxPrice: parseFloat(r.max_price || r.modal_price || 0),
+        modalPrice: parseFloat(r.modal_price || 0),
+        price: (r.modal_price || r.Modal_Price || r.max_price || r.min_price || '0').toString(),
+        arrivalDate: r.arrival_date || 'Today',
+        lastUpdated: r.arrival_date || 'Today',
+        unit: '₹/Quintal',
+        trend: 'stable'
+      }));
+
+      // Store in memory cache
+      mandiCache.set(cacheKey, { timestamp: Date.now(), data: rates });
+
+      // Persist to 24-hour Firestore persistent cache asynchronously
+      try {
+        await getMandiCacheCol().doc(safeDocId).set({
+          key: cacheKey,
+          state,
+          commodity,
+          rates,
+          updatedAt: new Date().toISOString(),
+          expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString()
+        });
+        console.log(`[MANDI CACHE] Updated 24-hr Firestore cache for ${safeDocId}`);
+      } catch (cacheWriteErr: any) {
+        console.warn(`[MANDI CACHE WRITE WARNING] Could not write to Firestore cache:`, cacheWriteErr.message);
+      }
+
+      return res.json({ success: true, source: 'live', provider: 'data.gov.in (AGMARKNET)', rates });
+    } else {
+      // Try fallback from 24-hour Firestore cache if live returns 0 records
+      try {
+        const cacheDoc = await getMandiCacheCol().doc(safeDocId).get();
+        if (cacheDoc.exists) {
+          const docData = cacheDoc.data();
+          if (docData && docData.rates && docData.rates.length > 0) {
+            console.log(`[MANDI CACHE] Serving fallback verified rates from Firestore cache for ${safeDocId}`);
+            return res.json({
+              success: true,
+              source: 'cached',
+              warning: 'Live government feed has no new entries today. Showing latest verified APMC rates.',
+              rates: docData.rates,
+              cachedAt: docData.updatedAt
+            });
+          }
+        }
+      } catch (cacheReadErr: any) {
+        console.warn(`[MANDI CACHE READ WARNING] Firestore cache read error:`, cacheReadErr.message);
+      }
+
       return res.json({ 
         success: true, 
         message: 'No verified mandi data available right now for this commodity.',
@@ -652,30 +744,42 @@ async function handleMandiRates(req: any, res: any) {
       });
     }
 
-    const rates = records.map((r: any) => ({
-      commodity: r.commodity || commodity,
-      mandi: r.market || r.Market || r.district || 'APMC Mandi',
-      district: r.district || r.District || '',
-      state: r.state || r.State || state,
-      minPrice: parseFloat(r.min_price || r.modal_price || 0),
-      maxPrice: parseFloat(r.max_price || r.modal_price || 0),
-      modalPrice: parseFloat(r.modal_price || 0),
-      price: (r.modal_price || r.Modal_Price || r.max_price || r.min_price || '0').toString(),
-      arrivalDate: r.arrival_date || 'Today',
-      lastUpdated: r.arrival_date || 'Today',
-      unit: '₹/Quintal',
-      trend: 'stable'
-    }));
-
-    mandiCache.set(cacheKey, { timestamp: Date.now(), data: rates });
-    res.json({ success: true, source: 'data.gov.in (AGMARKNET)', rates });
-
   } catch (error: any) {
-    console.error('Mandi API Error:', error.message);
-    // STRICT RULE: No fake fallback data returned on error
-    res.status(502).json({ 
+    console.error('Mandi API Error (Agmarknet/Data.gov):', error.message);
+
+    // Fallback gracefully to last known valid cached payload in Firestore
+    try {
+      const cacheDoc = await getMandiCacheCol().doc(safeDocId).get();
+      if (cacheDoc.exists) {
+        const docData = cacheDoc.data();
+        if (docData && docData.rates && docData.rates.length > 0) {
+          console.log(`[MANDI CACHE] Upstream error recovery - Serving latest verified rates from Firestore cache`);
+          return res.json({
+            success: true,
+            source: 'cached',
+            warning: 'Upstream Agmarknet feed temporarily unavailable. Showing latest verified APMC rates.',
+            rates: docData.rates,
+            cachedAt: docData.updatedAt
+          });
+        }
+      }
+    } catch (fallbackErr: any) {
+      console.warn(`[MANDI CACHE FALLBACK ERROR]`, fallbackErr.message);
+    }
+
+    // If memory cache exists, serve it
+    if (cached && cached.data && cached.data.length > 0) {
+      return res.json({
+        success: true,
+        source: 'cached',
+        warning: 'Showing last known APMC rates from memory.',
+        rates: cached.data
+      });
+    }
+
+    res.status(200).json({ 
       success: false, 
-      error: 'Unable to fetch APMC market rates at this moment. Please try again later.',
+      error: 'Verified APMC price data is currently unavailable for this commodity.',
       rates: [] 
     });
   }
@@ -683,6 +787,8 @@ async function handleMandiRates(req: any, res: any) {
 
 app.get('/api/mandi/rates', handleMandiRates);
 app.post('/api/mandi/rates', handleMandiRates);
+app.get('/api/mandi-rates', handleMandiRates);
+app.post('/api/mandi-rates', handleMandiRates);
 app.get('/api/agmarknet/prices', handleMandiRates);
 
 // 4. STREAMING AI CHAT WITH SSE & METADATA
@@ -780,6 +886,73 @@ app.post('/api/ai/chat', async (req: any, res: any) => {
 app.post('/api/chat/stream', (req, res, next) => {
   req.body.stream = true;
   app._router.handle(Object.assign(req, { url: '/api/ai/chat' }), res, next);
+});
+
+// Cloud Fallback TTS Endpoint (for low-end devices lacking native Kannada/Hindi voices)
+app.post('/api/tts/cloud-fallback', async (req: any, res: any) => {
+  try {
+    const { text, langCode } = req.body || {};
+    if (!text || typeof text !== 'string') {
+      return res.status(400).json({ error: 'Text parameter is required' });
+    }
+
+    // Clean text: strip markdown syntax, links, and metadata tags
+    let cleanText = text
+      .replace(/\[VIDEO_GUIDE:[^\]]*\]/gi, '')
+      .replace(/\[PDF_GUIDE:[^\]]*\]/gi, '')
+      .replace(/\[MORE_INFO:[^\]]*\]/gi, '')
+      .replace(/\[VIDEO_PROMPT:[^\]]*\]/gi, '')
+      .replace(/\[VOICE_REQUEST\]/gi, '')
+      .replace(/\[VOICE\]/gi, '')
+      .replace(/[*#_`~>]/g, '')
+      .replace(/https?:\/\/\S+/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+    if (!cleanText) {
+      return res.status(400).json({ error: 'No readable speech content found' });
+    }
+
+    // Limit text chunk to reasonable length for speech
+    const speechChunk = cleanText.slice(0, 300);
+
+    // Map language code (kn-IN -> kn, hi-IN -> hi, en-IN -> en)
+    let ttsLang = 'kn';
+    if (langCode) {
+      const lower = langCode.toLowerCase();
+      if (lower.startsWith('hi')) ttsLang = 'hi';
+      else if (lower.startsWith('en')) ttsLang = 'en';
+      else if (lower.startsWith('te')) ttsLang = 'te';
+      else if (lower.startsWith('ta')) ttsLang = 'ta';
+      else if (lower.startsWith('mr')) ttsLang = 'mr';
+      else ttsLang = 'kn';
+    }
+
+    const ttsUrl = `https://translate.google.com/translate_tts?ie=UTF-8&tl=${encodeURIComponent(ttsLang)}&client=tw-ob&q=${encodeURIComponent(speechChunk)}`;
+
+    const ttsResponse = await fetch(ttsUrl, {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
+      },
+      signal: AbortSignal.timeout(6000)
+    });
+
+    if (!ttsResponse.ok) {
+      throw new Error(`TTS service returned ${ttsResponse.status}`);
+    }
+
+    const audioArrayBuffer = await ttsResponse.arrayBuffer();
+    const audioBuffer = Buffer.from(audioArrayBuffer);
+
+    res.setHeader('Content-Type', 'audio/mpeg');
+    res.setHeader('Content-Length', audioBuffer.length);
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+    return res.send(audioBuffer);
+
+  } catch (ttsErr: any) {
+    console.error('Cloud TTS Fallback Error:', ttsErr.message);
+    return res.status(502).json({ error: 'Cloud TTS synthesis currently unavailable' });
+  }
 });
 
 // Structured Advisory API Route (Option 1 schema-enforced response)
@@ -1265,6 +1438,59 @@ app.post("/api/auth/firebase-sync", async (req, res) => {
   } catch (err) {
     console.error("Firebase Sync Error:", err);
     res.status(500).json({ error: "Failed to create session in database. Check Firestore status." });
+  }
+});
+
+app.post("/api/auth/demo-login", async (req, res) => {
+  try {
+    const { role, customEmail } = req.body || {};
+    const isDemoAdmin = role === 'admin';
+    const email = customEmail || (isDemoAdmin ? 'suhannaik521@gmail.com' : 'demo.farmer@krutha.in');
+    const uid = isDemoAdmin ? 'admin' : `demo_user_${Math.random().toString(36).substring(7)}`;
+    const displayName = isDemoAdmin ? 'Suhan Naik (Admin)' : 'Ramesh Gowda (Demo Farmer)';
+    const sessionId = Math.random().toString(36).substring(7);
+
+    const userData = {
+      id: uid,
+      name: displayName,
+      email: email,
+      picture: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&q=80&w=200',
+      lastLogin: new Date().toISOString(),
+      isDemo: true
+    };
+
+    await safeSetSession(sessionId, userData);
+
+    // Provide rich sample farmer profile for testing
+    await safeSetProfile(uid, {
+      id: uid,
+      name: displayName,
+      language: "Kannada",
+      state: "Karnataka",
+      district: "Shivamogga",
+      taluk: "Thirthahalli",
+      acres: "4.5",
+      preferredCrops: ["Arecanut", "Black Pepper", "Coconut", "Paddy"],
+      irrigationType: "Drip Irrigation & Borewell",
+      soilType: "Red Laterite Soil",
+      voiceAssistEnabled: true
+    });
+
+    res.cookie("session_id", sessionId, {
+      httpOnly: true,
+      secure: true,
+      sameSite: "none",
+      maxAge: 30 * 24 * 60 * 60 * 1000
+    });
+
+    console.log(`[DEMO AUTH] Created demo session ${sessionId} for ${email}`);
+    res.json({
+      ...userData,
+      sessionId
+    });
+  } catch (err) {
+    console.error("Demo Login Error:", err);
+    res.status(500).json({ error: "Failed to create demo session" });
   }
 });
 

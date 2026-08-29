@@ -12,6 +12,7 @@ import {
 } from '@heroicons/react/24/outline';
 import { FarmerProfile } from '../types';
 import { BottomNavigation } from './BottomNavigation';
+import { normalizeCommodityQuery, searchMandiRates } from '../utils/mandiSearch';
 
 export interface MandiRate {
   commodity: string;
@@ -52,14 +53,18 @@ export const MandiDashboard: React.FC<MandiDashboardProps> = ({
   const [rates, setRates] = useState<MandiRate[]>([]);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [feedWarning, setFeedWarning] = useState<string | null>(null);
 
   const fetchRates = async (query: string) => {
     if (!query.trim()) return;
     setLoading(true);
     setErrorMsg(null);
+    setFeedWarning(null);
+
+    const normalized = normalizeCommodityQuery(query.trim());
 
     try {
-      const res = await fetch(`/api/mandi/rates?commodity=${encodeURIComponent(query.trim())}&state=Karnataka`);
+      const res = await fetch(`/api/mandi/rates?commodity=${encodeURIComponent(normalized)}&state=Karnataka`);
       const data = await res.json();
 
       if (!data.success || !data.rates || data.rates.length === 0) {
@@ -71,6 +76,9 @@ export const MandiDashboard: React.FC<MandiDashboardProps> = ({
       } else {
         setRates(data.rates);
         setErrorMsg(null);
+        if (data.warning) {
+          setFeedWarning(data.warning);
+        }
       }
     } catch (err) {
       console.error('Failed to fetch Mandi rates:', err);
@@ -222,12 +230,19 @@ export const MandiDashboard: React.FC<MandiDashboardProps> = ({
       {/* Verified Rates Cards Grid */}
       {!loading && !errorMsg && rates.length > 0 && (
         <div className="space-y-4">
+          {feedWarning && (
+            <div className="p-3.5 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900/60 rounded-2xl flex items-center gap-2.5 text-xs text-amber-800 dark:text-amber-300 font-bold">
+              <ExclamationTriangleIcon className="w-5 h-5 shrink-0 text-amber-600" />
+              <span>{feedWarning}</span>
+            </div>
+          )}
+
           <div className="flex items-center justify-between px-1">
             <h3 className="text-xs font-black uppercase tracking-widest text-stone-500 dark:text-stone-400">
               Verified Records ({rates.length} Mandis)
             </h3>
-            <span className="text-xs font-bold text-green-700 dark:text-green-400">
-              ● Live Official Feed
+            <span className={`text-xs font-bold ${feedWarning ? 'text-amber-600 dark:text-amber-400' : 'text-green-700 dark:text-green-400'}`}>
+              {feedWarning ? '● 24-Hr Verified Cache' : '● Live Official Feed'}
             </span>
           </div>
 

@@ -11,6 +11,31 @@ interface LoginProps {
 export const Login: React.FC<LoginProps> = ({ onLogin }) => {
   const [error, setError] = useState('');
   const [isLoading, setIsLoading] = useState(false);
+  const [isDemoLoading, setIsDemoLoading] = useState(false);
+
+  const handleDemoLogin = async (role: 'farmer' | 'admin' = 'farmer') => {
+    setError('');
+    setIsDemoLoading(true);
+    try {
+      const res = await fetch('/api/auth/demo-login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ role })
+      });
+
+      if (res.ok) {
+        const user = await res.json();
+        onLogin(user);
+      } else {
+        const text = await res.text();
+        setError(`Demo login failed (${res.status}): ${text}`);
+      }
+    } catch (err: any) {
+      setError(`Network error during demo login: ${err.message}`);
+    } finally {
+      setIsDemoLoading(false);
+    }
+  };
 
   const handleGoogleLogin = () => {
     setError('');
@@ -148,12 +173,64 @@ export const Login: React.FC<LoginProps> = ({ onLogin }) => {
           <button 
             id="btn-google-login"
             onClick={handleGoogleLogin}
-            disabled={isLoading}
+            disabled={isLoading || isDemoLoading}
             className="w-full p-4 bg-white border-2 border-stone-200 hover:border-green-600 rounded-2xl flex items-center justify-center gap-3 hover:bg-green-50/50 transition-all shadow-sm active:scale-[0.98] disabled:opacity-50 cursor-pointer font-bold text-stone-800 text-sm"
           >
             <img src="https://www.google.com/favicon.ico" className="w-5 h-5" alt="Google" />
             <span>
               {isLoading ? 'Connecting to Google...' : 'Continue with Google'}
+            </span>
+          </button>
+
+          {/* Quick Demo Login Option for Instant Testing */}
+          <div className="relative my-4">
+            <div className="absolute inset-0 flex items-center">
+              <div className="w-full border-t border-stone-200" />
+            </div>
+            <div className="relative flex justify-center text-xs uppercase">
+              <span className="bg-white px-3 text-stone-400 font-bold text-[10px] tracking-wider">
+                Or Instant Demo Access
+              </span>
+            </div>
+          </div>
+
+          <button 
+            id="btn-demo-farmer-login"
+            onClick={() => handleDemoLogin('farmer')}
+            disabled={isLoading || isDemoLoading}
+            className="w-full p-3.5 bg-green-50 hover:bg-green-100 border border-green-200 rounded-2xl flex items-center justify-between px-4 transition-all shadow-xs active:scale-[0.98] disabled:opacity-50 cursor-pointer text-left group"
+          >
+            <div className="flex items-center gap-3">
+              <div className="w-8 h-8 rounded-full bg-green-600 text-white flex items-center justify-center font-black text-xs shadow-xs">
+                🌾
+              </div>
+              <div>
+                <p className="text-xs font-black text-green-900 leading-tight">Demo Farmer Account</p>
+                <p className="text-[10px] text-green-700 font-mono">demo.farmer@krutha.in</p>
+              </div>
+            </div>
+            <span className="text-[11px] font-bold text-green-700 bg-white/80 group-hover:bg-white px-2.5 py-1 rounded-full border border-green-200 shadow-xs">
+              {isDemoLoading ? 'Loading...' : '1-Click Test →'}
+            </span>
+          </button>
+
+          <button 
+            id="btn-demo-admin-login"
+            onClick={() => handleDemoLogin('admin')}
+            disabled={isLoading || isDemoLoading}
+            className="w-full p-3 bg-stone-50 hover:bg-stone-100 border border-stone-200 rounded-2xl flex items-center justify-between px-4 transition-all shadow-xs active:scale-[0.98] disabled:opacity-50 cursor-pointer text-left group"
+          >
+            <div className="flex items-center gap-3">
+              <div className="w-8 h-8 rounded-full bg-stone-800 text-white flex items-center justify-center font-black text-xs shadow-xs">
+                🛡️
+              </div>
+              <div>
+                <p className="text-xs font-black text-stone-900 leading-tight">Demo Admin Account</p>
+                <p className="text-[10px] text-stone-500 font-mono">suhannaik521@gmail.com</p>
+              </div>
+            </div>
+            <span className="text-[11px] font-bold text-stone-700 bg-white group-hover:bg-stone-200 px-2.5 py-1 rounded-full border border-stone-200 shadow-xs">
+              Admin Mode →
             </span>
           </button>
 
