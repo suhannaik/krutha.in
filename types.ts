@@ -23,6 +23,7 @@ export interface FarmerProfile {
   lastSearches?: string[];
   user?: User;
   location?: string;
+  district?: string;
   preferredCrops?: string[];
   voiceAssistEnabled?: boolean;
   soilHealthCardUrl?: string;

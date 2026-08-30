@@ -10,6 +10,8 @@ import admin from "firebase-admin";
 import { getFirestore } from "firebase-admin/firestore";
 import http from "http";
 import { KRUTHA_GURU_SYSTEM_PROMPT } from "./prompts/guruSystemPrompt";
+import { ENHANCED_KRUTHA_SYSTEM_PROMPT } from "./prompts/kruthaSystemPrompt";
+import { buildContextualPrompt } from "./prompts/guruPrompt";
 
 dotenv.config();
 
@@ -458,6 +460,8 @@ function getSystemInstruction(profile: any): string {
   return `
     ${KRUTHA_GURU_SYSTEM_PROMPT}
 
+    ${ENHANCED_KRUTHA_SYSTEM_PROMPT}
+
     <system_instructions version="3.1.0" app="KruthaAI">
 
       <!-- ========================================== -->
@@ -882,10 +886,129 @@ app.post('/api/ai/chat', async (req: any, res: any) => {
   }
 });
 
+// API Chat endpoint with Context & Soil Binding
+app.post('/api/chat', async (req: any, res: any) => {
+  const { prompt, query, message, context, profile } = req.body || {};
+  const userPrompt = prompt || message || query || '';
+  const apiKey = (process.env.GEMINI_API_KEY || process.env.API_KEY || '').trim().replace(/^["']|["']$/g, '');
+
+  if (!apiKey || apiKey === 'YOUR_GEMINI_API_KEY_HERE') {
+    return res.status(500).json({ error: 'GEMINI_API_KEY is not configured on Cloud Run.' });
+  }
+
+  if (!userPrompt) {
+    return res.status(400).json({ error: 'Prompt is required' });
+  }
+
+  try {
+    const ai = new GoogleGenAI({ apiKey });
+    const formattedPrompt = buildContextualPrompt(userPrompt, context || profile || {});
+    
+    const result = await ai.models.generateContent({
+      model: 'gemini-2.5-flash',
+      contents: [{ role: 'user', parts: [{ text: formattedPrompt }] }],
+      config: {
+        maxOutputTokens: 2048,
+        temperature: 0.3,
+        systemInstruction: getSystemInstruction(profile || context),
+        tools: [{ googleSearch: {} }]
+      }
+    });
+
+    const responseText = result.text || "I'm sorry, I couldn't generate a response.";
+    return res.status(200).json({ text: responseText });
+  } catch (error: any) {
+    console.error('Gemini Execution Error:', error);
+    return res.status(500).json({ error: 'Diagnostic Engine failure. Please try again.' });
+  }
+});
+
 // Alias for /api/chat/stream
 app.post('/api/chat/stream', (req, res, next) => {
   req.body.stream = true;
   app._router.handle(Object.assign(req, { url: '/api/ai/chat' }), res, next);
+});
+
+// Live Mandi Rates Endpoint powered by Gemini Search Grounding
+app.all('/api/live-mandi-rates', async (req: any, res: any) => {
+  if (req.method !== 'POST' && req.method !== 'GET') {
+    return res.status(405).json({ error: 'Method Not Allowed' });
+  }
+
+  const commodity = req.body?.commodity || req.query?.commodity || 'Arecanut';
+  const district = req.body?.district || req.query?.district || 'Shivamogga';
+  const state = req.body?.state || req.query?.state || 'Karnataka';
+
+  const apiKey = (process.env.GEMINI_API_KEY || process.env.API_KEY || '').trim().replace(/^["']|["']$/g, '');
+  if (!apiKey || apiKey === 'YOUR_GEMINI_API_KEY_HERE') {
+    return res.status(500).json({ error: 'GEMINI_API_KEY is not configured on Cloud Run.' });
+  }
+
+  try {
+    const ai = new GoogleGenAI({ apiKey });
+    const prompt = `
+Search for the latest real-time daily mandi rates and APMC market prices for the following crop:
+- Commodity: ${commodity}
+- District/Market: ${district}
+- State: ${state}
+
+Find verified market rates reported today or within the last 24 hours. Extract the minimum price, maximum price, modal price (per quintal or specified unit), and the specific market/APMC location.
+
+IMPORTANT: Respond ONLY with a valid JSON object matching this structure:
+{
+  "commodity": "${commodity}",
+  "district": "${district}",
+  "marketName": "Name of APMC market",
+  "minPrice": number,
+  "maxPrice": number,
+  "modalPrice": number,
+  "unit": "₹/Quintal",
+  "lastUpdated": "Date string",
+  "sourceUrl": "URL or citation string"
+}
+Do not include markdown formatting or extra text outside the JSON object.
+`;
+
+    const result = await ai.models.generateContent({
+      model: 'gemini-2.5-flash',
+      contents: [{ role: 'user', parts: [{ text: prompt }] }],
+      config: {
+        temperature: 0.1,
+        tools: [{ googleSearch: {} }]
+      }
+    });
+
+    const rawText = result.text || '{}';
+    const cleanJsonString = rawText.replace(/```json/g, '').replace(/```/g, '').trim();
+    
+    let mandiData: any = {};
+    try {
+      mandiData = JSON.parse(cleanJsonString);
+    } catch {
+      const match = cleanJsonString.match(/\{[\s\S]*\}/);
+      if (match) {
+        mandiData = JSON.parse(match[0]);
+      } else {
+        throw new Error('Failed to parse structured JSON from Grounding Engine');
+      }
+    }
+
+    // Extract grounding metadata sourceUrl if missing
+    if (!mandiData.sourceUrl) {
+      const searchChunks = (result as any)?.candidates?.[0]?.groundingMetadata?.groundingChunks;
+      if (Array.isArray(searchChunks) && searchChunks.length > 0 && searchChunks[0].web?.uri) {
+        mandiData.sourceUrl = searchChunks[0].web.uri;
+      }
+    }
+
+    return res.status(200).json({ status: 'success', data: mandiData });
+  } catch (error: any) {
+    console.error('Gemini Mandi Search Error:', error);
+    return res.status(500).json({ 
+      error: 'Unable to retrieve live market rates at this moment.',
+      details: error.message 
+    });
+  }
 });
 
 // Cloud Fallback TTS Endpoint (for low-end devices lacking native Kannada/Hindi voices)

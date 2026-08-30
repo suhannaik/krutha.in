@@ -26,12 +26,18 @@ export const ChatInput: React.FC<ChatInputProps> = ({
   };
 
   return (
-    <div className="fixed bottom-14 sm:bottom-0 left-0 right-0 p-3 bg-stone-50/90 dark:bg-stone-900/90 backdrop-blur-md border-t border-stone-200 dark:border-stone-800 z-40">
-      <form onSubmit={handleSubmit} className="max-w-4xl mx-auto flex items-center gap-2">
+    /* 
+      RESPONSIVE DOCK:
+      - Mobile (default): Fixed above bottom nav bar (`bottom-[56px]`), using `pb-[calc(0.5rem+env(safe-area-inset-bottom))]`.
+      - Desktop/Tablet (`md:`): Bottom nav is hidden in desktop header, so dock grounds cleanly to `md:bottom-0`.
+      - Container uses max-width and responsive horizontal padding so it doesn't stretch awkwardly on wide viewports.
+    */
+    <div className="fixed bottom-[56px] md:bottom-0 left-0 right-0 z-40 bg-stone-50/95 dark:bg-stone-900/95 backdrop-blur-md border-t border-stone-200 dark:border-stone-800 p-2 sm:p-3 pb-[calc(0.5rem+env(safe-area-inset-bottom))]">
+      <form onSubmit={handleSubmit} className="max-w-4xl mx-auto flex items-center gap-1.5 sm:gap-2">
         
-        {/* Camera / Photo Upload Button (Minimum 48x48px Touch Target) */}
-        <label className="w-12 h-12 flex items-center justify-center bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-2xl cursor-pointer hover:bg-stone-100 dark:hover:bg-stone-750 active:scale-95 transition-all shadow-sm shrink-0">
-          <PhotoIcon className="w-6 h-6 text-stone-600 dark:text-stone-300" />
+        {/* Photo Upload Button - Scaled touch target */}
+        <label className="w-10 h-10 sm:w-12 sm:h-12 flex items-center justify-center bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-xl sm:rounded-2xl cursor-pointer hover:bg-stone-100 dark:hover:bg-stone-750 active:scale-95 transition-all shadow-sm shrink-0">
+          <PhotoIcon className="w-5 h-5 sm:w-6 sm:h-6 text-stone-600 dark:text-stone-300" />
           <input 
             type="file" 
             accept="image/*" 
@@ -40,35 +46,35 @@ export const ChatInput: React.FC<ChatInputProps> = ({
           />
         </label>
 
-        {/* Voice Assistant Trigger Button */}
+        {/* Voice Assistant Trigger */}
         <button
           type="button"
           onClick={onToggleVoice}
-          className={`w-12 h-12 flex items-center justify-center rounded-2xl active:scale-95 transition-all shadow-sm shrink-0 cursor-pointer ${
+          className={`w-10 h-10 sm:w-12 sm:h-12 flex items-center justify-center rounded-xl sm:rounded-2xl active:scale-95 transition-all shadow-sm shrink-0 cursor-pointer ${
             isListening 
               ? 'bg-red-600 text-white animate-pulse ring-4 ring-red-200' 
               : 'bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 text-stone-600 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-stone-750'
           }`}
         >
-          <MicrophoneIcon className="w-6 h-6" />
+          <MicrophoneIcon className="w-5 h-5 sm:w-6 sm:h-6" />
         </button>
 
-        {/* Text Input Container */}
-        <div className="flex-1 relative">
+        {/* Dynamic Text Input Field */}
+        <div className="flex-1 relative min-w-0">
           <input
             type="text"
             value={text}
             onChange={(e) => setText(e.target.value)}
             placeholder={
               placeholder || (selectedImage 
-                ? "Image attached. Add a question..." 
+                ? "Image added..." 
                 : "Ask Krutha Guru (e.g. Arecanut pest control)...")
             }
-            className="w-full h-12 pl-4 pr-24 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-2xl text-sm text-stone-900 dark:text-white placeholder-stone-400 focus:outline-none focus:ring-2 focus:ring-green-600 shadow-sm"
+            className="w-full h-10 sm:h-12 pl-3 pr-16 sm:pl-4 sm:pr-24 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 rounded-xl sm:rounded-2xl text-xs sm:text-sm text-stone-900 dark:text-white placeholder-stone-400 focus:outline-none focus:ring-2 focus:ring-green-600 shadow-sm truncate"
           />
           {selectedImage && (
-            <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[10px] bg-green-100 dark:bg-green-950 text-green-800 dark:text-green-300 border border-green-200 dark:border-green-800 font-bold px-2 py-0.5 rounded-full flex items-center gap-1">
-              Photo Attached
+            <span className="absolute right-2 top-1/2 -translate-y-1/2 text-[9px] sm:text-[10px] bg-green-100 dark:bg-green-950 text-green-800 dark:text-green-300 border border-green-200 dark:border-green-800 font-bold px-1.5 py-0.5 rounded-full truncate max-w-[70px] sm:max-w-none flex items-center gap-1">
+              Photo
               <button 
                 type="button"
                 onClick={(e) => { e.stopPropagation(); setSelectedImage(null); }}
@@ -80,13 +86,13 @@ export const ChatInput: React.FC<ChatInputProps> = ({
           )}
         </div>
 
-        {/* Primary Submit Button */}
+        {/* Submit Button */}
         <button
           type="submit"
           disabled={!text.trim() && !selectedImage}
-          className="w-12 h-12 flex items-center justify-center bg-green-700 hover:bg-green-800 disabled:bg-stone-300 dark:disabled:bg-stone-700 text-white rounded-2xl active:scale-95 transition-all shadow-md shrink-0 cursor-pointer disabled:cursor-not-allowed"
+          className="w-10 h-10 sm:w-12 sm:h-12 flex items-center justify-center bg-green-700 hover:bg-green-800 disabled:bg-stone-300 dark:disabled:bg-stone-700 text-white rounded-xl sm:rounded-2xl active:scale-95 transition-all shadow-md shrink-0 cursor-pointer disabled:cursor-not-allowed"
         >
-          <PaperAirplaneIcon className="w-5 h-5 -rotate-45" />
+          <PaperAirplaneIcon className="w-4 h-4 sm:w-5 sm:h-5 -rotate-45" />
         </button>
       </form>
     </div>
@@ -94,3 +100,4 @@ export const ChatInput: React.FC<ChatInputProps> = ({
 };
 
 export default ChatInput;
+

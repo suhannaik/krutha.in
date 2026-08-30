@@ -607,6 +607,12 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({
                 onSpeak={handleSpeak}
                 onVideoGen={handleVideoGeneration}
                 onMoreInfo={handleSend}
+                onCheckNearbyPrice={(fert) => {
+                  if (setActiveTab) {
+                    setActiveTab('mandi');
+                  }
+                  handleSend(`Check authorized dealer market rates and APMC price for ${fert} in ${profile.district || profile.location || 'Karnataka'}`);
+                }}
                 getYouTubeEmbedUrl={getYouTubeEmbedUrl}
               />
 

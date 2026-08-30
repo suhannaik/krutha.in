@@ -7,8 +7,8 @@ import {
 } from '@heroicons/react/24/outline';
 
 export interface NavigationProps {
-  activeTab: 'chat' | 'mandi' | 'soil' | 'tools';
-  setActiveTab: (tab: 'chat' | 'mandi' | 'soil' | 'tools') => void;
+  activeTab: 'chat' | 'mandi' | 'soil' | 'tools' | 'schemes';
+  setActiveTab: (tab: 'chat' | 'mandi' | 'soil' | 'tools' | 'schemes') => void;
 }
 
 export const Navigation: React.FC<NavigationProps> = ({ activeTab, setActiveTab }) => {
@@ -20,23 +20,28 @@ export const Navigation: React.FC<NavigationProps> = ({ activeTab, setActiveTab 
   ];
 
   return (
-    <nav className="fixed bottom-0 left-0 right-0 z-50 bg-white/95 dark:bg-stone-900/95 backdrop-blur-md border-t border-stone-200 dark:border-stone-800 px-4 py-2 sm:hidden">
-      <div className="flex justify-around items-center">
+    /* 
+      FIX EXPLANATION:
+      - Fixed to bottom on mobile (`h-[56px]`).
+      - Hidden on desktop screens (`md:hidden`) since desktop uses top header navigation tabs.
+    */
+    <nav className="fixed bottom-0 left-0 right-0 z-50 h-[56px] bg-white/95 dark:bg-stone-900/95 backdrop-blur-md border-t border-stone-200 dark:border-stone-800 px-2 py-1 md:hidden">
+      <div className="flex justify-around items-center h-full max-w-md mx-auto">
         {tabs.map((tab) => {
           const Icon = tab.icon;
-          const isActive = activeTab === tab.id;
+          const isActive = activeTab === tab.id || (tab.id === 'tools' && activeTab === 'schemes');
           return (
             <button
               key={tab.id}
               onClick={() => setActiveTab(tab.id)}
-              className={`flex flex-col items-center gap-1 p-2 rounded-xl transition-all cursor-pointer ${
+              className={`flex flex-col items-center justify-center gap-0.5 w-full h-full rounded-lg transition-all cursor-pointer ${
                 isActive 
                   ? 'text-green-700 dark:text-green-400 font-extrabold' 
                   : 'text-stone-400 dark:text-stone-500 hover:text-stone-700 dark:hover:text-stone-300 font-medium'
               }`}
             >
-              <Icon className={`w-6 h-6 ${isActive ? 'stroke-[2.5]' : 'stroke-2'}`} />
-              <span className="text-[10px] uppercase tracking-wider">{tab.label}</span>
+              <Icon className={`w-5 h-5 ${isActive ? 'stroke-[2.5]' : 'stroke-2'}`} />
+              <span className="text-[9px] uppercase tracking-wider">{tab.label}</span>
             </button>
           );
         })}
@@ -46,3 +51,4 @@ export const Navigation: React.FC<NavigationProps> = ({ activeTab, setActiveTab 
 };
 
 export default Navigation;
+

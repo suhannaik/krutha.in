@@ -16,6 +16,7 @@ import { GeminiService } from './services/geminiService';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { compressImage } from './utils/imageCompressor';
 import { fetchWithAuth } from './lib/apiClient';
+import { resolveFarmerContext } from './utils/contextResolver';
 import { 
   BellIcon, 
   UserCircleIcon, 
@@ -551,62 +552,47 @@ Strategic Recommendations:
     const today = new Date().toISOString().split('T')[0];
     const forceShow = bulletinShownRef.current !== today;
 
-    // Get location
-    navigator.geolocation.getCurrentPosition(async (pos) => {
-      const bulletin = await gemini.getDailyBulletin(profile, { lat: pos.coords.latitude, lng: pos.coords.longitude });
-      
-      if (forceShow) {
-        setBulletinContent(bulletin);
-        setIsBulletinOpen(true);
-        localStorage.setItem('lastBulletinDate', today);
-        bulletinShownRef.current = today;
-      }
+    // Resolve farmer location & context with fallback
+    const resolvedContext = await resolveFarmerContext(profile.district || profile.location || profile.user?.name || 'Shivamogga');
+    const locationCoords = (resolvedContext.latitude && resolvedContext.longitude) 
+      ? { lat: resolvedContext.latitude, lng: resolvedContext.longitude } 
+      : undefined;
 
-      // Also fetch quick rates for ticker
-      try {
-        const res = await fetch('/api/mandi/rates?commodity=Arecanut&state=Karnataka');
-        const data = await res.json();
-        if (data && data.success && Array.isArray(data.rates) && data.rates.length > 0) {
-          const mapped: TickerItem[] = data.rates.slice(0, 8).map((r: any) => ({
-            commodity: `${r.commodity} (${r.mandi || r.district || 'APMC'})`,
-            price: Number(r.modalPrice || r.maxPrice || 0),
-            trend: (r.trend === 'up' || r.trend === 'down' || r.trend === 'stable' ? r.trend : 'stable') as 'up' | 'down' | 'stable',
-            unit: r.unit || 'Qtl'
-          }));
-          setTickerRates(mapped);
-        }
-      } catch (e) {
-         console.error("Ticker fetch error", e);
-      }
+    const bulletin = await gemini.getDailyBulletin(profile, locationCoords);
+    
+    if (forceShow) {
+      setBulletinContent(bulletin);
+      setIsBulletinOpen(true);
+      localStorage.setItem('lastBulletinDate', today);
+      bulletinShownRef.current = today;
+    }
 
-      const newNotif: AppNotification = {
-        id: Date.now().toString(),
-        type: 'market',
-        title: 'Daily Market & Weather Guru',
-        content: bulletin,
-        timestamp: new Date(),
-        isRead: false
-      };
-      setNotifications(prev => [newNotif, ...prev].slice(0, 10));
-    }, async () => {
-       const bulletin = await gemini.getDailyBulletin(profile);
-       if (forceShow) {
-        setBulletinContent(bulletin);
-        setIsBulletinOpen(true);
-        localStorage.setItem('lastBulletinDate', today);
-        bulletinShownRef.current = today;
+    // Also fetch quick rates for ticker
+    try {
+      const res = await fetch('/api/mandi/rates?commodity=Arecanut&state=Karnataka');
+      const data = await res.json();
+      if (data && data.success && Array.isArray(data.rates) && data.rates.length > 0) {
+        const mapped: TickerItem[] = data.rates.slice(0, 8).map((r: any) => ({
+          commodity: `${r.commodity} (${r.mandi || r.district || 'APMC'})`,
+          price: Number(r.modalPrice || r.maxPrice || 0),
+          trend: (r.trend === 'up' || r.trend === 'down' || r.trend === 'stable' ? r.trend : 'stable') as 'up' | 'down' | 'stable',
+          unit: r.unit || 'Qtl'
+        }));
+        setTickerRates(mapped);
       }
+    } catch (e) {
+       console.error("Ticker fetch error", e);
+    }
 
-       const newNotif: AppNotification = {
-        id: Date.now().toString(),
-        type: 'alert',
-        title: 'Farm Guru Tip',
-        content: bulletin,
-        timestamp: new Date(),
-        isRead: false
-      };
-      setNotifications(prev => [newNotif, ...prev].slice(0, 10));
-    });
+    const newNotif: AppNotification = {
+      id: Date.now().toString(),
+      type: 'market',
+      title: 'Daily Market & Weather Guru',
+      content: bulletin,
+      timestamp: new Date(),
+      isRead: false
+    };
+    setNotifications(prev => [newNotif, ...prev].slice(0, 10));
   };
 
   const handleSearch = (query: string) => {
@@ -925,6 +911,52 @@ Strategic Recommendations:
               </div>
             </div>
           </div>
+
+          {/* Desktop Nav Links (Hidden on Mobile) */}
+          {user && profile && (
+            <div className="hidden md:flex items-center gap-1.5 bg-stone-100 dark:bg-stone-850 p-1 rounded-2xl border border-stone-200 dark:border-stone-800 shrink-0">
+              <button 
+                onClick={() => setActiveTab('chat')} 
+                className={`px-3 py-1.5 rounded-xl text-xs font-black transition-all cursor-pointer ${
+                  activeTab === 'chat' 
+                    ? 'bg-green-700 text-white shadow-sm' 
+                    : 'text-stone-600 dark:text-stone-400 hover:text-stone-900 dark:hover:text-white'
+                }`}
+              >
+                Guru Chat
+              </button>
+              <button 
+                onClick={() => setActiveTab('mandi')} 
+                className={`px-3 py-1.5 rounded-xl text-xs font-black transition-all cursor-pointer ${
+                  activeTab === 'mandi' 
+                    ? 'bg-green-700 text-white shadow-sm' 
+                    : 'text-stone-600 dark:text-stone-400 hover:text-stone-900 dark:hover:text-white'
+                }`}
+              >
+                Mandi Rates
+              </button>
+              <button 
+                onClick={() => setActiveTab('soil')} 
+                className={`px-3 py-1.5 rounded-xl text-xs font-black transition-all cursor-pointer ${
+                  activeTab === 'soil' 
+                    ? 'bg-green-700 text-white shadow-sm' 
+                    : 'text-stone-600 dark:text-stone-400 hover:text-stone-900 dark:hover:text-white'
+                }`}
+              >
+                Soil Health
+              </button>
+              <button 
+                onClick={() => setActiveTab('tools')} 
+                className={`px-3 py-1.5 rounded-xl text-xs font-black transition-all cursor-pointer ${
+                  activeTab === 'tools' || activeTab === 'schemes'
+                    ? 'bg-green-700 text-white shadow-sm' 
+                    : 'text-stone-600 dark:text-stone-400 hover:text-stone-900 dark:hover:text-white'
+                }`}
+              >
+                Farm Tools
+              </button>
+            </div>
+          )}
 
           {/* Mandi Ticker - Top Bar */}
           <div className="flex-1 overflow-hidden min-w-0 max-w-sm sm:max-w-none">

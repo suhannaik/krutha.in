@@ -13,6 +13,7 @@ interface ChatBubbleProps {
   onSpeak?: (text: string) => void;
   onVideoGen?: (prompt: string) => void;
   onMoreInfo?: (prompt: string) => void;
+  onCheckNearbyPrice?: (fertilizerName: string) => void;
   getYouTubeEmbedUrl?: (url: string) => string | null;
 }
 
@@ -21,9 +22,21 @@ export const ChatBubble = React.memo(function ChatBubble({
   onSpeak,
   onVideoGen,
   onMoreInfo,
+  onCheckNearbyPrice,
   getYouTubeEmbedUrl
 }: ChatBubbleProps) {
   const isUser = message.role === 'user';
+
+  const hasPriceCta = !isUser && (
+    message.text.includes('💡 Would you like to check current market rates') ||
+    message.text.includes('Would you like to check') ||
+    message.text.includes('market rates for') ||
+    message.text.includes('ಮಾರುಕಟ್ಟೆ ದರ')
+  );
+
+  const fertilizerMatch = message.text.match(/\[([^\]]+(?:Fertilizer|Pesticide|Urea|DAP|MOP|NPK|Potash|Sulphate|Zinc|Copper|Bordeaux|Neem)[^\]]*)\]/i) ||
+                          message.text.match(/rates for ([^?💡\n]+) at authorized/i);
+  const suggestedFertilizer = fertilizerMatch ? fertilizerMatch[1].trim() : "Recommended Fertilizer";
 
   return (
     <motion.div 
@@ -58,6 +71,22 @@ export const ChatBubble = React.memo(function ChatBubble({
 
         {!isUser && (
           <div className="mt-4 flex flex-wrap gap-2 pt-4 border-t border-stone-50 dark:border-stone-800">
+            {hasPriceCta && (
+              <button 
+                id={`btn-dealer-rates-${message.id}`}
+                onClick={() => {
+                  if (onCheckNearbyPrice) {
+                    onCheckNearbyPrice(suggestedFertilizer);
+                  } else if (onMoreInfo) {
+                    onMoreInfo(`Check local Mandi and fertilizer dealer rates for ${suggestedFertilizer}`);
+                  }
+                }}
+                className="p-3 bg-emerald-50 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-200 rounded-2xl hover:bg-emerald-100 dark:hover:bg-emerald-900/60 transition-all flex items-center gap-2 text-xs font-black uppercase tracking-wider border border-emerald-200 dark:border-emerald-800 cursor-pointer shadow-xs active:scale-95"
+              >
+                <span>🛒 Check Nearby Dealer Rates ({suggestedFertilizer})</span>
+              </button>
+            )}
+
             {onSpeak && (
               <button 
                 id={`btn-voice-${message.id}`}
