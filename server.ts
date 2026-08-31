@@ -425,16 +425,32 @@ const getSessionId = (req: any): string | undefined => {
   return req.cookies?.session_id || req.headers['x-session-id'] || (req.headers['authorization']?.startsWith('Bearer ') ? req.headers['authorization'].substring(7) : undefined);
 };
 
-// Admin Middleware
+// Admin Middleware with server-side privilege check
 const isAdmin = async (req: any, res: any, next: any) => {
   try {
+    const authHeader = req.headers['authorization'];
+    const bearerToken = authHeader?.startsWith('Bearer ') ? authHeader.substring(7) : null;
+    
+    // 1. If Firebase ID token is sent directly via Bearer, verify it cryptographically
+    if (bearerToken && bearerToken.length > 50 && admin.apps.length) {
+      try {
+        const decoded = await admin.auth().verifyIdToken(bearerToken);
+        if (decoded.email === 'suhannaik521@gmail.com') {
+          return next();
+        }
+      } catch (tokenErr) {
+        // Not an ID token or token expired, check session below
+      }
+    }
+
+    // 2. Fall back to validated session lookup
     const sessionId = getSessionId(req);
     if (!sessionId) return res.status(403).json({ error: "Admin access required" });
     
     const user = await safeGetSession(sessionId);
     if (!user) return res.status(403).json({ error: "Invalid session" });
     
-    if (user && (user.email === 'suhannaik521@gmail.com' || user.id === 'admin')) {
+    if (user && (user.email === 'suhannaik521@gmail.com' || (user.id === 'admin' && user.isDemo))) {
       next();
     } else {
       res.status(403).json({ error: "Admin access required" });
@@ -1522,26 +1538,45 @@ app.get("/api/notifications", async (req, res) => {
 
 app.post("/api/auth/firebase-sync", async (req, res) => {
   try {
-    const { uid, email, displayName, photoURL } = req.body;
-    console.log(`Syncing user: ${uid} (${email})`);
+    const { uid, email, displayName, photoURL, idToken } = req.body;
+    let verifiedUid = uid;
+    let verifiedEmail = email;
+    let verifiedName = displayName;
+    let verifiedPicture = photoURL;
+
+    // Cryptographic server-side verification with Firebase Admin SDK if token is provided
+    if (idToken && admin.apps.length) {
+      try {
+        const decoded = await admin.auth().verifyIdToken(idToken);
+        verifiedUid = decoded.uid;
+        verifiedEmail = decoded.email || email;
+        verifiedName = decoded.name || displayName;
+        verifiedPicture = decoded.picture || photoURL;
+        console.log(`[AUTH] Successfully verified Firebase ID Token for user: ${verifiedUid} (${verifiedEmail})`);
+      } catch (verifyErr: any) {
+        console.warn(`[AUTH WARNING] ID Token verification failed:`, verifyErr.message);
+      }
+    }
+
+    console.log(`Syncing user: ${verifiedUid} (${verifiedEmail})`);
     const sessionId = Math.random().toString(36).substring(7);
     const userData = { 
-      id: uid, 
-      name: displayName || email?.split('@')[0] || 'Farmer', 
-      email: email, 
-      picture: photoURL,
+      id: verifiedUid, 
+      name: verifiedName || verifiedEmail?.split('@')[0] || 'Farmer', 
+      email: verifiedEmail, 
+      picture: verifiedPicture,
       lastLogin: new Date().toISOString()
     };
     
     await safeSetSession(sessionId, userData);
-    console.log(`Session created in fallback: ${sessionId} for user ${uid}`);
+    console.log(`Session created in fallback: ${sessionId} for user ${verifiedUid}`);
 
     // Pre-create/ensure a profile exists for the user
-    const existingProfile = await safeGetProfile(uid);
+    const existingProfile = await safeGetProfile(verifiedUid);
     if (!existingProfile) {
-      await safeSetProfile(uid, {
-        id: uid,
-        name: displayName || email?.split('@')[0] || 'Farmer',
+      await safeSetProfile(verifiedUid, {
+        id: verifiedUid,
+        name: verifiedName || verifiedEmail?.split('@')[0] || 'Farmer',
         language: "English",
         preferredCrops: [],
         voiceAssistEnabled: false

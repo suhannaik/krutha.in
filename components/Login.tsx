@@ -47,12 +47,18 @@ export const Login: React.FC<LoginProps> = ({ onLogin }) => {
         const fbUser = result.user;
         console.log('[AUTH] Google Sign-In Success:', fbUser.email);
         
-        // Sync with our backend to create session/profile
+        const idToken = await fbUser.getIdToken();
+        
+        // Sync with our backend to create session/profile with verified token
         console.log('[AUTH] Syncing with backend...');
         const syncRes = await fetch('/api/auth/firebase-sync', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${idToken}`
+          },
           body: JSON.stringify({
+            idToken,
             uid: fbUser.uid,
             email: fbUser.email,
             displayName: fbUser.displayName,
