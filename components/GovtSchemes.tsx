@@ -843,6 +843,13 @@ export const GovtSchemes: React.FC<GovtSchemesProps> = ({
         )}
       </AnimatePresence>
 
+      {/* Bottom Navigation */}
+      {activeTab && setActiveTab && (
+        <div className="w-full py-4 shrink-0">
+          <BottomNavigation activeTab={activeTab} setActiveTab={setActiveTab} />
+        </div>
+      )}
+
     </div>
   );
 };

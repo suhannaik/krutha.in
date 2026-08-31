@@ -1,4 +1,6 @@
 import React from 'react';
+import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
 
 export interface Message {
   id: string;
@@ -35,14 +37,35 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ messages, onCheckNearbyP
           <div
             key={msg.id}
             id={`chat-stream-msg-${msg.id}`}
-            className={`p-4 rounded-2xl max-w-[90%] sm:max-w-[80%] ${
+            className={`p-4 sm:p-5 rounded-2xl max-w-[92%] sm:max-w-[80%] ${
               isUser
                 ? 'ml-auto bg-green-700 text-white rounded-br-none'
                 : 'bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 text-stone-900 dark:text-stone-100 rounded-bl-none shadow-sm'
             }`}
           >
             {/* Main Message Text */}
-            <p className="text-sm whitespace-pre-line leading-relaxed">{msg.text}</p>
+            {isUser ? (
+              <p className="text-sm whitespace-pre-line leading-relaxed font-medium">{msg.text}</p>
+            ) : (
+              <div className="text-sm leading-relaxed text-stone-800 dark:text-stone-100 space-y-2 font-medium">
+                <ReactMarkdown 
+                  remarkPlugins={[remarkGfm]}
+                  components={{
+                    h1: ({node, ...props}) => <h1 className="text-base font-black text-stone-900 dark:text-white mt-2 mb-1" {...props} />,
+                    h2: ({node, ...props}) => <h2 className="text-sm font-black text-stone-900 dark:text-white mt-2 mb-1" {...props} />,
+                    h3: ({node, ...props}) => <h3 className="text-sm font-bold text-stone-900 dark:text-white mt-1.5 mb-0.5" {...props} />,
+                    p: ({node, ...props}) => <p className="leading-relaxed my-1" {...props} />,
+                    ul: ({node, ...props}) => <ul className="list-disc pl-5 my-1 space-y-0.5" {...props} />,
+                    ol: ({node, ...props}) => <ol className="list-decimal pl-5 my-1 space-y-0.5" {...props} />,
+                    li: ({node, ...props}) => <li className="leading-relaxed" {...props} />,
+                    strong: ({node, ...props}) => <strong className="font-extrabold text-stone-900 dark:text-white" {...props} />,
+                    hr: ({node, ...props}) => <hr className="my-2.5 border-stone-200 dark:border-stone-800" {...props} />
+                  }}
+                >
+                  {msg.text}
+                </ReactMarkdown>
+              </div>
+            )}
 
             {/* 1-Tap Dynamic "Check Nearby Prices" Button */}
             {hasPriceCta && (
@@ -64,5 +87,4 @@ export const ChatStream: React.FC<ChatStreamProps> = ({ messages, onCheckNearbyP
     </div>
   );
 };
-
 export default ChatStream;

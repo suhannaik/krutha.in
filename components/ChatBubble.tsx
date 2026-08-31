@@ -1,5 +1,7 @@
 import React from 'react';
 import { motion } from 'motion/react';
+import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
 import { ChatMessage } from '../types';
 import { 
   SpeakerWaveIcon, 
@@ -46,10 +48,10 @@ export const ChatBubble = React.memo(function ChatBubble({
     >
       <div 
         id={`chat-bubble-${message.id}`}
-        className={`max-w-[85%] md:max-w-[70%] rounded-[32px] p-6 shadow-xl relative card-3d ${
+        className={`max-w-[90%] md:max-w-[75%] rounded-[24px] sm:rounded-[32px] p-4 sm:p-6 shadow-md relative ${
           isUser 
           ? 'bg-green-700 text-white shadow-green-900/10' 
-          : 'bg-white dark:bg-stone-900 text-stone-850 dark:text-stone-100 border border-stone-100 dark:border-stone-800 shadow-stone-200/50 dark:shadow-none'
+          : 'bg-white dark:bg-stone-900 text-stone-850 dark:text-stone-100 border border-stone-200/80 dark:border-stone-800 shadow-stone-200/50 dark:shadow-none'
         }`}
       >
         {message.image && (
@@ -65,12 +67,35 @@ export const ChatBubble = React.memo(function ChatBubble({
           </div>
         )}
 
-        <div className="whitespace-pre-wrap leading-relaxed font-medium chat-content text-sm">
-          {message.text}
-        </div>
+        {/* Message Content: Formatted with ReactMarkdown */}
+        {isUser ? (
+          <div className="whitespace-pre-wrap leading-relaxed font-medium text-sm sm:text-base">
+            {message.text}
+          </div>
+        ) : (
+          <div className="markdown-content text-sm sm:text-base leading-relaxed text-stone-800 dark:text-stone-100 space-y-2.5 font-medium">
+            <ReactMarkdown 
+              remarkPlugins={[remarkGfm]}
+              components={{
+                h1: ({node, ...props}) => <h1 className="text-lg sm:text-xl font-black text-stone-900 dark:text-white mt-3 mb-1.5 tracking-tight" {...props} />,
+                h2: ({node, ...props}) => <h2 className="text-base sm:text-lg font-black text-stone-900 dark:text-white mt-3 mb-1 tracking-tight" {...props} />,
+                h3: ({node, ...props}) => <h3 className="text-sm sm:text-base font-black text-stone-900 dark:text-white mt-2.5 mb-1" {...props} />,
+                p: ({node, ...props}) => <p className="leading-relaxed my-1" {...props} />,
+                ul: ({node, ...props}) => <ul className="list-disc pl-5 my-1.5 space-y-1" {...props} />,
+                ol: ({node, ...props}) => <ol className="list-decimal pl-5 my-1.5 space-y-1" {...props} />,
+                li: ({node, ...props}) => <li className="leading-relaxed" {...props} />,
+                strong: ({node, ...props}) => <strong className="font-extrabold text-stone-900 dark:text-white" {...props} />,
+                hr: ({node, ...props}) => <hr className="my-3 border-stone-200 dark:border-stone-800" {...props} />,
+                blockquote: ({node, ...props}) => <blockquote className="pl-3 border-l-4 border-green-600 my-2 italic bg-green-50/50 dark:bg-green-950/20 p-2 rounded-r-lg" {...props} />
+              }}
+            >
+              {message.text}
+            </ReactMarkdown>
+          </div>
+        )}
 
         {!isUser && (
-          <div className="mt-4 flex flex-wrap gap-2 pt-4 border-t border-stone-50 dark:border-stone-800">
+          <div className="mt-4 flex flex-wrap gap-2 pt-3 border-t border-stone-100 dark:border-stone-800">
             {hasPriceCta && (
               <button 
                 id={`btn-dealer-rates-${message.id}`}
@@ -81,7 +106,7 @@ export const ChatBubble = React.memo(function ChatBubble({
                     onMoreInfo(`Check local Mandi and fertilizer dealer rates for ${suggestedFertilizer}`);
                   }
                 }}
-                className="p-3 bg-emerald-50 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-200 rounded-2xl hover:bg-emerald-100 dark:hover:bg-emerald-900/60 transition-all flex items-center gap-2 text-xs font-black uppercase tracking-wider border border-emerald-200 dark:border-emerald-800 cursor-pointer shadow-xs active:scale-95"
+                className="p-2.5 sm:p-3 bg-emerald-50 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-200 rounded-xl sm:rounded-2xl hover:bg-emerald-100 dark:hover:bg-emerald-900/60 transition-all flex items-center gap-2 text-xs font-black uppercase tracking-wider border border-emerald-200 dark:border-emerald-800 cursor-pointer shadow-xs active:scale-95"
               >
                 <span>🛒 Check Nearby Dealer Rates ({suggestedFertilizer})</span>
               </button>
@@ -91,9 +116,9 @@ export const ChatBubble = React.memo(function ChatBubble({
               <button 
                 id={`btn-voice-${message.id}`}
                 onClick={() => onSpeak(message.text)}
-                className="p-3 bg-green-50 text-green-700 dark:bg-green-950/40 dark:text-green-300 rounded-2xl hover:bg-green-100 dark:hover:bg-green-950/60 transition-all flex items-center gap-2 text-[10px] font-black uppercase tracking-widest border border-green-100 dark:border-green-900/40 cursor-pointer"
+                className="p-2.5 sm:p-3 bg-green-50 text-green-700 dark:bg-green-950/40 dark:text-green-300 rounded-xl sm:rounded-2xl hover:bg-green-100 dark:hover:bg-green-950/60 transition-all flex items-center gap-2 text-[10px] sm:text-xs font-black uppercase tracking-wider border border-green-100 dark:border-green-900/40 cursor-pointer"
               >
-                <SpeakerWaveIcon className="w-5 h-5" /> Repete Voice Help
+                <SpeakerWaveIcon className="w-4 h-4 sm:w-5 sm:h-5" /> Repeat Voice
               </button>
             )}
 
@@ -101,9 +126,9 @@ export const ChatBubble = React.memo(function ChatBubble({
               <button 
                 id={`btn-pdf-${message.id}`}
                 onClick={() => window.open(`https://www.google.com/search?q=${encodeURIComponent(message.pdfUrl! + ' agricultural guide pdf')}`, '_blank')}
-                className="p-3 bg-blue-50 text-blue-700 dark:bg-blue-950/40 dark:text-blue-300 rounded-2xl hover:bg-blue-100 dark:hover:bg-blue-950/60 transition-all flex items-center gap-2 text-[10px] font-black uppercase tracking-widest border border-blue-100 dark:border-blue-900/40 cursor-pointer"
+                className="p-2.5 sm:p-3 bg-blue-50 text-blue-700 dark:bg-blue-950/40 dark:text-blue-300 rounded-xl sm:rounded-2xl hover:bg-blue-100 dark:hover:bg-blue-950/60 transition-all flex items-center gap-2 text-[10px] sm:text-xs font-black uppercase tracking-wider border border-blue-100 dark:border-blue-900/40 cursor-pointer"
               >
-                <CheckBadgeIcon className="w-5 h-5" /> 📄 PDF Guide: {message.pdfUrl}
+                <CheckBadgeIcon className="w-4 h-4 sm:w-5 sm:h-5" /> 📄 PDF Guide: {message.pdfUrl}
               </button>
             )}
 
@@ -111,9 +136,9 @@ export const ChatBubble = React.memo(function ChatBubble({
               <button 
                 id={`btn-video-gen-${message.id}`}
                 onClick={() => onVideoGen(message.videoPrompt!)}
-                className="p-3 bg-red-50 text-red-700 dark:bg-red-950/40 dark:text-red-300 rounded-2xl hover:bg-red-100 dark:hover:bg-red-950/60 transition-all flex items-center gap-2 text-[10px] font-black uppercase tracking-widest border border-red-100 dark:border-red-900/40 cursor-pointer"
+                className="p-2.5 sm:p-3 bg-red-50 text-red-700 dark:bg-red-950/40 dark:text-red-300 rounded-xl sm:rounded-2xl hover:bg-red-100 dark:hover:bg-red-950/60 transition-all flex items-center gap-2 text-[10px] sm:text-xs font-black uppercase tracking-wider border border-red-100 dark:border-red-900/40 cursor-pointer"
               >
-                <VideoCameraIcon className="w-5 h-5" /> 🎥 Generate Video Guide
+                <VideoCameraIcon className="w-4 h-4 sm:w-5 sm:h-5" /> 🎥 Video Guide
               </button>
             )}
 
@@ -121,21 +146,21 @@ export const ChatBubble = React.memo(function ChatBubble({
               <button 
                 id={`btn-more-info-${message.id}`}
                 onClick={() => onMoreInfo(`More information about ${message.moreInfo}`)}
-                className="p-3 bg-orange-50 text-orange-700 dark:bg-orange-950/40 dark:text-orange-300 rounded-2xl hover:bg-orange-100 dark:hover:bg-orange-950/60 transition-all flex items-center gap-2 text-[10px] font-black uppercase tracking-widest border border-orange-100 dark:border-orange-900/40 cursor-pointer"
+                className="p-2.5 sm:p-3 bg-orange-50 text-orange-700 dark:bg-orange-950/40 dark:text-orange-300 rounded-xl sm:rounded-2xl hover:bg-orange-100 dark:hover:bg-orange-950/60 transition-all flex items-center gap-2 text-[10px] sm:text-xs font-black uppercase tracking-wider border border-orange-100 dark:border-orange-900/40 cursor-pointer"
               >
-                <SparklesIcon className="w-5 h-5" /> ℹ️ More info: {message.moreInfo}
+                <SparklesIcon className="w-4 h-4 sm:w-5 sm:h-5" /> ℹ️ More Info
               </button>
             )}
           </div>
         )}
 
         {message.videoUrl && (
-          <div className="mt-6 space-y-3">
-            <div className="flex items-center gap-2 text-red-600 font-bold text-sm uppercase tracking-wider">
-              <VideoCameraIcon className="w-5 h-5" /> Video Guide
+          <div className="mt-4 space-y-2">
+            <div className="flex items-center gap-2 text-red-600 font-bold text-xs uppercase tracking-wider">
+              <VideoCameraIcon className="w-4 h-4" /> Video Guide
             </div>
             {getYouTubeEmbedUrl && getYouTubeEmbedUrl(message.videoUrl) ? (
-              <div className="aspect-video rounded-2xl overflow-hidden shadow-2xl ring-1 ring-black/5">
+              <div className="aspect-video rounded-xl sm:rounded-2xl overflow-hidden shadow-lg ring-1 ring-black/5">
                 <iframe
                   width="100%"
                   height="100%"
@@ -147,7 +172,7 @@ export const ChatBubble = React.memo(function ChatBubble({
                 ></iframe>
               </div>
             ) : (
-              <a href={message.videoUrl} target="_blank" rel="noopener noreferrer" className="block p-4 bg-red-50 text-red-700 rounded-2xl border-2 border-red-100 font-bold hover:bg-red-100 transition-colors">
+              <a href={message.videoUrl} target="_blank" rel="noopener noreferrer" className="block p-3 bg-red-50 text-red-700 rounded-xl border border-red-100 font-bold text-xs hover:bg-red-100 transition-colors">
                 Watch Helpful Video on YouTube →
               </a>
             )}
@@ -155,16 +180,16 @@ export const ChatBubble = React.memo(function ChatBubble({
         )}
         
         {message.sources && message.sources.length > 0 && (
-          <div className="mt-6 pt-4 border-t border-stone-50">
-            <p className="text-[10px] font-black text-stone-400 mb-3 uppercase tracking-widest">Official Sources</p>
-            <div className="flex flex-wrap gap-2">
+          <div className="mt-4 pt-3 border-t border-stone-100 dark:border-stone-800">
+            <p className="text-[10px] font-black text-stone-400 mb-2 uppercase tracking-widest">Official Sources</p>
+            <div className="flex flex-wrap gap-1.5">
               {message.sources.map((s, idx) => (
                 <a 
                   key={idx} 
                   href={s.uri} 
                   target="_blank" 
                   rel="noopener noreferrer"
-                  className="text-xs px-3 py-1.5 bg-stone-50 border border-stone-100 rounded-xl text-green-700 font-bold hover:bg-green-50 transition-all truncate max-w-[200px]"
+                  className="text-xs px-2.5 py-1 bg-stone-50 dark:bg-stone-800 border border-stone-200 dark:border-stone-700 rounded-lg text-green-700 dark:text-green-400 font-bold hover:bg-green-50 dark:hover:bg-stone-700 transition-all truncate max-w-[180px]"
                 >
                   {s.title}
                 </a>
@@ -176,3 +201,4 @@ export const ChatBubble = React.memo(function ChatBubble({
     </motion.div>
   );
 });
+export default ChatBubble;

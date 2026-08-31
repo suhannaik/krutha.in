@@ -9,7 +9,7 @@ import AdminPanel from './components/AdminPanel';
 import MorningBulletin from './components/MorningBulletin';
 import Login from './components/Login';
 import { GovtSchemes } from './components/GovtSchemes';
-import { Navigation } from './components/Navigation';
+import { BottomNavigation } from './components/BottomNavigation';
 import { MandiTicker, TickerItem } from './components/MandiTicker';
 import { FarmerProfile, AppNotification, User } from './types';
 import { GeminiService } from './services/geminiService';
@@ -917,7 +917,7 @@ Strategic Recommendations:
             <div className="hidden md:flex items-center gap-1.5 bg-stone-100 dark:bg-stone-850 p-1 rounded-2xl border border-stone-200 dark:border-stone-800 shrink-0">
               <button 
                 onClick={() => setActiveTab('chat')} 
-                className={`px-3 py-1.5 rounded-xl text-xs font-black transition-all cursor-pointer ${
+                className={`px-3.5 py-1.5 rounded-xl text-xs font-black transition-all cursor-pointer ${
                   activeTab === 'chat' 
                     ? 'bg-green-700 text-white shadow-sm' 
                     : 'text-stone-600 dark:text-stone-400 hover:text-stone-900 dark:hover:text-white'
@@ -927,7 +927,7 @@ Strategic Recommendations:
               </button>
               <button 
                 onClick={() => setActiveTab('mandi')} 
-                className={`px-3 py-1.5 rounded-xl text-xs font-black transition-all cursor-pointer ${
+                className={`px-3.5 py-1.5 rounded-xl text-xs font-black transition-all cursor-pointer ${
                   activeTab === 'mandi' 
                     ? 'bg-green-700 text-white shadow-sm' 
                     : 'text-stone-600 dark:text-stone-400 hover:text-stone-900 dark:hover:text-white'
@@ -937,7 +937,7 @@ Strategic Recommendations:
               </button>
               <button 
                 onClick={() => setActiveTab('soil')} 
-                className={`px-3 py-1.5 rounded-xl text-xs font-black transition-all cursor-pointer ${
+                className={`px-3.5 py-1.5 rounded-xl text-xs font-black transition-all cursor-pointer ${
                   activeTab === 'soil' 
                     ? 'bg-green-700 text-white shadow-sm' 
                     : 'text-stone-600 dark:text-stone-400 hover:text-stone-900 dark:hover:text-white'
@@ -947,7 +947,7 @@ Strategic Recommendations:
               </button>
               <button 
                 onClick={() => setActiveTab('tools')} 
-                className={`px-3 py-1.5 rounded-xl text-xs font-black transition-all cursor-pointer ${
+                className={`px-3.5 py-1.5 rounded-xl text-xs font-black transition-all cursor-pointer ${
                   activeTab === 'tools' || activeTab === 'schemes'
                     ? 'bg-green-700 text-white shadow-sm' 
                     : 'text-stone-600 dark:text-stone-400 hover:text-stone-900 dark:hover:text-white'
@@ -958,64 +958,59 @@ Strategic Recommendations:
             </div>
           )}
 
-          {/* Mandi Ticker - Top Bar */}
-          <div className="flex-1 overflow-hidden min-w-0 max-w-sm sm:max-w-none">
-            <MandiTicker 
-              items={tickerRates} 
-              onSelectCommodity={() => setActiveTab('mandi')} 
-            />
-          </div>
-
           {user && (
-            <div className="flex items-center gap-3 sm:gap-6">
+            <div className="flex items-center gap-2 sm:gap-4">
               {isAdmin && (
                 <button 
                   onClick={() => setIsAdminOpen(true)}
-                  className="p-2 sm:p-3 bg-stone-900 text-white rounded-xl sm:rounded-2xl hover:bg-stone-800 transition-all shadow-lg flex items-center gap-2 group"
+                  className="p-2 sm:p-2.5 bg-stone-900 text-white rounded-xl hover:bg-stone-800 transition-all shadow-sm flex items-center gap-1.5 group cursor-pointer"
+                  title="Admin Dashboard"
                 >
-                  <AdjustmentsHorizontalIcon className="w-5 h-5 sm:w-6 sm:h-6 group-hover:rotate-90 transition-transform" />
-                  <span className="text-[10px] font-black uppercase tracking-widest hidden lg:block">Admin</span>
+                  <AdjustmentsHorizontalIcon className="w-5 h-5 group-hover:rotate-90 transition-transform" />
+                  <span className="text-[10px] font-black uppercase tracking-wider hidden lg:inline">Admin</span>
                 </button>
               )}
 
               <button 
                 onClick={() => setIsNotifOpen(true)}
-                className="relative p-2 sm:p-3 bg-white border border-stone-200 rounded-xl sm:rounded-2xl hover:bg-stone-50 transition-all shadow-sm group"
+                className="relative p-2 sm:p-2.5 bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 rounded-xl hover:bg-stone-50 dark:hover:bg-stone-800 transition-all shadow-xs cursor-pointer group"
+                title="Notifications"
               >
-                <BellIcon className="w-5 h-5 sm:w-6 sm:h-6 text-stone-600 group-hover:scale-110 transition-transform" />
+                <BellIcon className="w-5 h-5 text-stone-600 dark:text-stone-300 group-hover:scale-110 transition-transform" />
                 {unreadCount > 0 && (
-                  <span className="absolute -top-1 -right-1 w-4 h-4 sm:w-5 sm:h-5 bg-red-500 text-white text-[8px] sm:text-[10px] font-black rounded-full flex items-center justify-center ring-2 sm:ring-4 ring-white">
+                  <span className="absolute -top-1 -right-1 w-4 h-4 bg-red-500 text-white text-[9px] font-black rounded-full flex items-center justify-center ring-2 ring-white dark:ring-stone-900">
                     {unreadCount}
                   </span>
                 )}
               </button>
 
-              <div className="flex items-center gap-3 sm:gap-4 border-l pl-3 sm:pl-6 border-stone-200">
-                <div className="flex items-center gap-2 sm:gap-3">
+              <div className="flex items-center gap-2 sm:gap-3 border-l pl-2 sm:pl-4 border-stone-200 dark:border-stone-800">
+                <div className="flex items-center gap-2">
                   {user.picture ? (
-                    <img src={user.picture} alt={user.name} className="w-8 h-8 sm:w-10 sm:h-10 rounded-lg sm:rounded-xl border-2 border-green-500" />
+                    <img src={user.picture} alt={user.name} className="w-8 h-8 rounded-xl border-2 border-green-500 object-cover" />
                   ) : (
-                    <UserCircleIcon className="w-8 h-8 sm:w-10 sm:h-10 text-stone-400" />
+                    <UserCircleIcon className="w-8 h-8 text-stone-400" />
                   )}
                   <div className="text-right hidden md:block">
-                    <p className="text-xs sm:text-sm font-black text-stone-800 truncate max-w-[120px]">{user.name}</p>
-                    <p className="text-[8px] sm:text-[10px] text-green-700 font-bold uppercase">{profile?.language || 'Selecting...'}</p>
+                    <p className="text-xs font-black text-stone-800 dark:text-stone-200 truncate max-w-[110px]">{user.name}</p>
+                    <p className="text-[9px] text-green-700 dark:text-green-400 font-bold uppercase">{profile?.language || 'Online'}</p>
                   </div>
                 </div>
+
                 <button 
                   onClick={() => window.location.reload()}
-                  className="p-2 sm:p-3 bg-white border border-stone-200 rounded-xl sm:rounded-2xl hover:bg-stone-50 transition-all shadow-sm group"
+                  className="p-2 bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 rounded-xl hover:bg-stone-50 dark:hover:bg-stone-800 transition-all shadow-xs cursor-pointer hidden sm:flex items-center justify-center"
                   title="Refresh App"
                 >
-                  <ArrowPathIcon className="w-5 h-5 sm:w-6 sm:h-6 text-stone-600 group-hover:rotate-180 transition-transform duration-500" />
+                  <ArrowPathIcon className="w-4 h-4 text-stone-600 dark:text-stone-300 hover:rotate-180 transition-transform duration-500" />
                 </button>
 
                 <button 
                   onClick={handleLogout}
-                  className="p-2 sm:p-3 bg-stone-100 text-stone-600 rounded-lg sm:rounded-xl hover:bg-red-50 hover:text-red-600 transition-colors group"
+                  className="p-2 bg-stone-100 dark:bg-stone-800 text-stone-600 dark:text-stone-300 rounded-xl hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-950/60 dark:hover:text-red-400 transition-colors cursor-pointer"
                   title="Logout"
                 >
-                  <ArrowRightOnRectangleIcon className="w-4 h-4 sm:w-5 sm:h-5 group-hover:scale-110 transition-transform" />
+                  <ArrowRightOnRectangleIcon className="w-4 h-4 hover:scale-110 transition-transform" />
                 </button>
               </div>
             </div>
@@ -1191,6 +1186,14 @@ Strategic Recommendations:
                         </button>
                       </div>
                     </div>
+
+                    {/* Bottom Navigation */}
+                    <div className="w-full py-4 shrink-0">
+                      <BottomNavigation 
+                        activeTab={activeTab as any} 
+                        setActiveTab={setActiveTab as any} 
+                      />
+                    </div>
                   </div>
                 )}
 
@@ -1317,6 +1320,14 @@ Strategic Recommendations:
                         </div>
                       </div>
                     </div>
+
+                    {/* Bottom Navigation */}
+                    <div className="w-full py-4 shrink-0">
+                      <BottomNavigation 
+                        activeTab={activeTab as any} 
+                        setActiveTab={setActiveTab as any} 
+                      />
+                    </div>
                   </div>
                 )}
 
@@ -1334,12 +1345,6 @@ Strategic Recommendations:
                     />
                   </div>
                 )}
-
-                {/* Segmented Bottom Navigation */}
-                <Navigation 
-                  activeTab={(activeTab === 'schemes' ? 'tools' : activeTab) as any} 
-                  setActiveTab={(t) => setActiveTab(t as any)} 
-                />
               </div>
             )}
           </AnimatePresence>
