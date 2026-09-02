@@ -878,7 +878,7 @@ app.post('/api/ai/chat', async (req: any, res: any) => {
 
   const isStream = req.headers?.accept?.includes('text/event-stream') || req.body?.stream || req.path?.includes('stream');
 
-  const rawKey = process.env.GEMINI_API_KEY || process.env.API_KEY || '';
+  const rawKey = process.env.GEMINI_API_KEY || '';
   const apiKey = rawKey.trim().replace(/^["']|["']$/g, '');
 
   if (!apiKey || apiKey === 'YOUR_GEMINI_API_KEY_HERE') {
@@ -967,7 +967,7 @@ app.post('/api/chat', async (req: any, res: any) => {
   const { prompt, query, message, context, profile, location, district, soilData, weatherData } = req.body || {};
   const userPrompt = prompt || message || query || '';
   const activeLocation = district || location || context?.district || profile?.district || profile?.location || 'Shivamogga';
-  const apiKey = (process.env.GEMINI_API_KEY || process.env.API_KEY || '').trim().replace(/^["']|["']$/g, '');
+  const apiKey = (process.env.GEMINI_API_KEY || '').trim().replace(/^["']|["']$/g, '');
 
   if (!apiKey || apiKey === 'YOUR_GEMINI_API_KEY_HERE') {
     return res.status(500).json({ error: 'AI Diagnostic Engine is re-authenticating. Please try again in 10 seconds.' });
@@ -1039,7 +1039,7 @@ app.all('/api/live-mandi-rates', async (req: any, res: any) => {
   const district = req.body?.district || req.query?.district || 'Shivamogga';
   const state = req.body?.state || req.query?.state || 'Karnataka';
 
-  const apiKey = (process.env.GEMINI_API_KEY || process.env.API_KEY || '').trim().replace(/^["']|["']$/g, '');
+  const apiKey = (process.env.GEMINI_API_KEY || '').trim().replace(/^["']|["']$/g, '');
   if (!apiKey || apiKey === 'YOUR_GEMINI_API_KEY_HERE') {
     return res.status(500).json({ error: 'GEMINI_API_KEY is not configured on Cloud Run.' });
   }
@@ -1182,7 +1182,7 @@ app.post('/api/tts/cloud-fallback', async (req: any, res: any) => {
 app.post("/api/ai/structured-advisory", async (req, res) => {
   const { location, crop } = req.body;
   try {
-    const rawKey = process.env.GEMINI_API_KEY || process.env.API_KEY || '';
+    const rawKey = process.env.GEMINI_API_KEY || '';
     const apiKey = rawKey.trim().replace(/^["']|["']$/g, '');
     if (!apiKey) return res.status(500).json({ error: "API Key missing" });
 
@@ -1273,7 +1273,7 @@ async function getUserExpectationsAnalysis(queries: string[]): Promise<any> {
   ];
 
   try {
-    const rawKey = process.env.GEMINI_API_KEY || process.env.API_KEY || '';
+    const rawKey = process.env.GEMINI_API_KEY || '';
     const apiKey = rawKey.trim().replace(/^["']|["']$/g, '');
     if (!apiKey || apiKey === 'YOUR_GEMINI_API_KEY_HERE') {
       throw new Error("Missing API Key");

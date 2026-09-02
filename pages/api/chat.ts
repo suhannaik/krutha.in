@@ -9,7 +9,7 @@ export default async function handler(req: any, res: any) {
   const { prompt, query, message, location = 'Shivamogga', district, soilData, weatherData } = req.body || {};
   const userPrompt = prompt || message || query || '';
   const activeLocation = district || location || 'Shivamogga';
-  const apiKey = (process.env.GEMINI_API_KEY || process.env.API_KEY || '').trim().replace(/^["']|["']$/g, '');
+  const apiKey = (process.env.GEMINI_API_KEY || '').trim().replace(/^["']|["']$/g, '');
 
   // 1. Safe Environment Variable Verification
   if (!apiKey || apiKey === 'YOUR_GEMINI_API_KEY_HERE') {

@@ -7,7 +7,7 @@ export default async function handler(req: any, res: any) {
   }
 
   const { commodity = 'Arecanut', district = 'Shivamogga', state = 'Karnataka' } = req.body || req.query || {};
-  const apiKey = (process.env.GEMINI_API_KEY || process.env.API_KEY || '').trim().replace(/^["']|["']$/g, '');
+  const apiKey = (process.env.GEMINI_API_KEY || '').trim().replace(/^["']|["']$/g, '');
 
   if (!apiKey || apiKey === 'YOUR_GEMINI_API_KEY_HERE') {
     return res.status(500).json({ error: 'GEMINI_API_KEY is not configured on Cloud Run.' });
