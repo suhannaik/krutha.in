@@ -39,14 +39,32 @@ IMPORTANT: Respond ONLY with a valid JSON object matching this structure:
 Do not include markdown formatting or extra text outside the JSON object.
 `;
 
-    const result = await ai.models.generateContent({
-      model: 'gemini-2.5-flash',
-      contents: [{ role: 'user', parts: [{ text: prompt }] }],
-      config: {
-        temperature: 0.1,
-        tools: [{ googleSearch: {} }]
+    let model = 'gemini-2.5-flash';
+    let result;
+    try {
+      result = await ai.models.generateContent({
+        model,
+        contents: [{ role: 'user', parts: [{ text: prompt }] }],
+        config: {
+          temperature: 0.1,
+          tools: [{ googleSearch: {} }]
+        }
+      });
+    } catch (err: any) {
+      if (err?.status === 404 || err?.message?.includes('no longer available') || err?.message?.includes('404')) {
+        model = 'gemini-3.6-flash';
+        result = await ai.models.generateContent({
+          model,
+          contents: [{ role: 'user', parts: [{ text: prompt }] }],
+          config: {
+            temperature: 0.1,
+            tools: [{ googleSearch: {} }]
+          }
+        });
+      } else {
+        throw err;
       }
-    });
+    }
 
     const rawText = result.text || '{}';
     const cleanJsonString = rawText.replace(/```json/g, '').replace(/```/g, '').trim();

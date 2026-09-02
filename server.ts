@@ -871,6 +871,65 @@ app.get('/api/mandi-rates', handleMandiRates);
 app.post('/api/mandi-rates', handleMandiRates);
 app.get('/api/agmarknet/prices', handleMandiRates);
 
+// ==========================================
+// GEMINI MODEL CONFIGURATION & RESILIENCY
+// ==========================================
+// Primary requested model ID: 'gemini-2.5-flash' (no 'models/' prefix)
+// Automated fallback: 'gemini-3.6-flash' (recommended by Google GenAI API when 2.5 returns 404 'no longer available to new users')
+let activeGeminiModel: string = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
+
+export function getActiveGeminiModel(): string {
+  return activeGeminiModel;
+}
+
+function handleModelDeprecation(err: any, attemptedModel: string): boolean {
+  if (
+    attemptedModel === 'gemini-2.5-flash' &&
+    (err?.status === 404 || err?.message?.includes('no longer available') || err?.message?.includes('404'))
+  ) {
+    console.warn(`[Gemini] Model '${attemptedModel}' is unavailable (404). Falling back to recommended 'gemini-3.6-flash'.`);
+    activeGeminiModel = 'gemini-3.6-flash';
+    return true;
+  }
+  return false;
+}
+
+async function callGeminiGenerateContent(ai: GoogleGenAI, params: any): Promise<any> {
+  const modelToTry = params.model || activeGeminiModel;
+  try {
+    return await ai.models.generateContent({
+      ...params,
+      model: modelToTry,
+    });
+  } catch (err: any) {
+    if (handleModelDeprecation(err, modelToTry)) {
+      return await ai.models.generateContent({
+        ...params,
+        model: activeGeminiModel,
+      });
+    }
+    throw err;
+  }
+}
+
+async function callGeminiGenerateContentStream(ai: GoogleGenAI, params: any): Promise<any> {
+  const modelToTry = params.model || activeGeminiModel;
+  try {
+    return await ai.models.generateContentStream({
+      ...params,
+      model: modelToTry,
+    });
+  } catch (err: any) {
+    if (handleModelDeprecation(err, modelToTry)) {
+      return await ai.models.generateContentStream({
+        ...params,
+        model: activeGeminiModel,
+      });
+    }
+    throw err;
+  }
+}
+
 // 4. STREAMING AI CHAT WITH SSE & METADATA
 app.post('/api/ai/chat', async (req: any, res: any) => {
   const { query, message, profile, history, imageBase64, isVoiceRequest } = req.body || {};
@@ -910,8 +969,8 @@ app.post('/api/ai/chat', async (req: any, res: any) => {
       res.setHeader('Connection', 'keep-alive');
       res.setHeader('X-Accel-Buffering', 'no');
 
-      const streamResult = await ai.models.generateContentStream({
-        model: 'gemini-2.5-flash',
+      const streamResult = await callGeminiGenerateContentStream(ai, {
+        model: getActiveGeminiModel(),
         contents: [{ parts, role: 'user' }],
         config: {
           maxOutputTokens: 2048,
@@ -935,8 +994,8 @@ app.post('/api/ai/chat', async (req: any, res: any) => {
       return;
     }
 
-    const response = await ai.models.generateContent({
-      model: 'gemini-2.5-flash',
+    const response = await callGeminiGenerateContent(ai, {
+      model: getActiveGeminiModel(),
       contents: [{ parts, role: 'user' }],
       config: {
         maxOutputTokens: 2048,
@@ -988,8 +1047,8 @@ app.post('/api/chat', async (req: any, res: any) => {
     };
     const formattedPrompt = buildContextualPrompt(userPrompt, combinedContext);
     
-    const result = await ai.models.generateContent({
-      model: 'gemini-2.5-flash',
+    const result = await callGeminiGenerateContent(ai, {
+      model: getActiveGeminiModel(),
       contents: [{ role: 'user', parts: [{ text: formattedPrompt }] }],
       config: {
         maxOutputTokens: 2048,
@@ -1069,8 +1128,8 @@ IMPORTANT: Respond ONLY with a valid JSON object matching this structure:
 Do not include markdown formatting or extra text outside the JSON object.
 `;
 
-    const result = await ai.models.generateContent({
-      model: 'gemini-2.5-flash',
+    const result = await callGeminiGenerateContent(ai, {
+      model: getActiveGeminiModel(),
       contents: [{ role: 'user', parts: [{ text: prompt }] }],
       config: {
         temperature: 0.1,
@@ -1214,8 +1273,8 @@ app.post("/api/ai/structured-advisory", async (req, res) => {
       required: ["district", "weatherAlert", "humidityRiskLevel", "recommendations"]
     };
 
-    const response = await ai.models.generateContent({
-      model: "gemini-2.5-flash",
+    const response = await callGeminiGenerateContent(ai, {
+      model: getActiveGeminiModel(),
       contents: `Provide a structured agricultural risk assessment for location: "${location || 'India'}" and primary crop: "${crop || 'General Crop'}".`,
       config: {
         systemInstruction: "You are Krutha AI. Generate exact JSON responses adhering strictly to the schema provided.",
@@ -1303,8 +1362,8 @@ async function getUserExpectationsAnalysis(queries: string[]): Promise<any> {
       Make the categories align exactly with the queries list, assign realistic counts and percentages. Ensure your response is strictly valid JSON (no markdown wrapping, just the raw json string).
     `;
 
-    const response = await ai.models.generateContent({
-      model: 'gemini-2.5-flash',
+    const response = await callGeminiGenerateContent(ai, {
+      model: getActiveGeminiModel(),
       contents: [{ parts: [{ text: prompt }] }],
       config: {
         responseMimeType: "application/json"

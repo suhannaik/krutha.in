@@ -56,14 +56,32 @@ Every answer MUST be structured clearly into the following 4 sections:
 "💡 Would you like to check current market rates for [Recommended Fertilizer/Pesticide Name] at authorized agri-dealers near your location in ${activeLocation}?"
 `;
 
-    const result = await ai.models.generateContent({
-      model: 'gemini-2.5-flash',
-      contents: [{ role: 'user', parts: [{ text: augmentedPrompt }] }],
-      config: {
-        maxOutputTokens: 2048,
-        temperature: 0.3,
+    let model = 'gemini-2.5-flash';
+    let result;
+    try {
+      result = await ai.models.generateContent({
+        model,
+        contents: [{ role: 'user', parts: [{ text: augmentedPrompt }] }],
+        config: {
+          maxOutputTokens: 2048,
+          temperature: 0.3,
+        }
+      });
+    } catch (err: any) {
+      if (err?.status === 404 || err?.message?.includes('no longer available') || err?.message?.includes('404')) {
+        model = 'gemini-3.6-flash';
+        result = await ai.models.generateContent({
+          model,
+          contents: [{ role: 'user', parts: [{ text: augmentedPrompt }] }],
+          config: {
+            maxOutputTokens: 2048,
+            temperature: 0.3,
+          }
+        });
+      } else {
+        throw err;
       }
-    });
+    }
 
     const responseText = result.text || '';
 
