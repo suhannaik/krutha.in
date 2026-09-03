@@ -874,9 +874,7 @@ app.get('/api/agmarknet/prices', handleMandiRates);
 // ==========================================
 // GEMINI MODEL CONFIGURATION & RESILIENCY
 // ==========================================
-// Primary requested model ID: 'gemini-2.5-flash' (no 'models/' prefix)
-// Automated fallback: 'gemini-3.6-flash' (recommended by Google GenAI API when 2.5 returns 404 'no longer available to new users')
-let activeGeminiModel: string = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
+let activeGeminiModel: string = process.env.GEMINI_MODEL || 'gemini-3.6-flash';
 
 export function getActiveGeminiModel(): string {
   return activeGeminiModel;
@@ -884,11 +882,11 @@ export function getActiveGeminiModel(): string {
 
 function handleModelDeprecation(err: any, attemptedModel: string): boolean {
   if (
-    attemptedModel === 'gemini-2.5-flash' &&
+    (attemptedModel === 'gemini-2.5-flash' || attemptedModel === 'gemini-3.6-flash') &&
     (err?.status === 404 || err?.message?.includes('no longer available') || err?.message?.includes('404'))
   ) {
-    console.warn(`[Gemini] Model '${attemptedModel}' is unavailable (404). Falling back to recommended 'gemini-3.6-flash'.`);
-    activeGeminiModel = 'gemini-3.6-flash';
+    console.warn(`[Gemini] Model '${attemptedModel}' is unavailable (404). Falling back to 'gemini-flash-latest'.`);
+    activeGeminiModel = 'gemini-flash-latest';
     return true;
   }
   return false;
@@ -963,11 +961,17 @@ app.post('/api/ai/chat', async (req: any, res: any) => {
     const finalPrompt = isVoiceRequest ? `[VOICE_REQUEST] ${promptText}` : promptText;
     parts.push({ text: finalPrompt });
 
+    const requiresLiveSearch = /(?:mandi|rate|price|market|today|current|news|weather|apmc|ಬೆಲೆ|ದರ|ಮಾರುಕಟ್ಟೆ)/i.test(promptText);
+    const tools = requiresLiveSearch ? [{ googleSearch: {} }] : undefined;
+
     if (isStream) {
       res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
       res.setHeader('Cache-Control', 'no-cache, no-transform');
       res.setHeader('Connection', 'keep-alive');
       res.setHeader('X-Accel-Buffering', 'no');
+      if (typeof res.flushHeaders === 'function') {
+        res.flushHeaders();
+      }
 
       const streamResult = await callGeminiGenerateContentStream(ai, {
         model: getActiveGeminiModel(),
@@ -976,7 +980,7 @@ app.post('/api/ai/chat', async (req: any, res: any) => {
           maxOutputTokens: 2048,
           temperature: 0.3,
           systemInstruction: getSystemInstruction(profile),
-          tools: [{ googleSearch: {} }]
+          ...(tools ? { tools } : {})
         }
       });
 
@@ -1001,7 +1005,7 @@ app.post('/api/ai/chat', async (req: any, res: any) => {
         maxOutputTokens: 2048,
         temperature: 0.3,
         systemInstruction: getSystemInstruction(profile),
-        tools: [{ googleSearch: {} }]
+        ...(tools ? { tools } : {})
       }
     });
 
@@ -1013,10 +1017,16 @@ app.post('/api/ai/chat', async (req: any, res: any) => {
   } catch (error: any) {
     console.error('AI Stream Error:', error.message);
     if (isStream) {
-      res.write(`data: ${JSON.stringify({ error: 'Failed to generate response. Please try again.' })}\n\n`);
+      if (!res.headersSent) {
+        res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+        res.setHeader('Cache-Control', 'no-cache, no-transform');
+        res.setHeader('Connection', 'keep-alive');
+        if (typeof res.flushHeaders === 'function') res.flushHeaders();
+      }
+      res.write(`data: ${JSON.stringify({ error: 'Krutha Guru is temporarily unavailable. Please try again.' })}\n\n`);
       res.end();
     } else {
-      res.status(500).json({ error: 'Failed to generate response' });
+      res.status(500).json({ error: 'Krutha Guru is temporarily unavailable. Please try again.' });
     }
   }
 });
@@ -1047,6 +1057,9 @@ app.post('/api/chat', async (req: any, res: any) => {
     };
     const formattedPrompt = buildContextualPrompt(userPrompt, combinedContext);
     
+    const requiresLiveSearch = /(?:mandi|rate|price|market|today|current|news|weather|apmc|ಬೆಲೆ|ದರ|ಮಾರುಕಟ್ಟೆ)/i.test(userPrompt);
+    const tools = requiresLiveSearch ? [{ googleSearch: {} }] : undefined;
+
     const result = await callGeminiGenerateContent(ai, {
       model: getActiveGeminiModel(),
       contents: [{ role: 'user', parts: [{ text: formattedPrompt }] }],
@@ -1054,30 +1067,16 @@ app.post('/api/chat', async (req: any, res: any) => {
         maxOutputTokens: 2048,
         temperature: 0.3,
         systemInstruction: getSystemInstruction(profile || context),
-        tools: [{ googleSearch: {} }]
+        ...(tools ? { tools } : {})
       }
     });
 
-    const responseText = result.text || "■ 1. DIAGNOSIS & CAUSE\nObservation complete.\n\n■ 2. LOCALIZED TREATMENT\nEnsure field sanitation.\n\n■ 3. SOIL ADJUSTMENT\nMaintain balanced NPK.\n\n💡 Would you like to check current market rates for bio-fertilizers at authorized agri-dealers near your location in " + activeLocation + "?";
+    const responseText = result.text || '';
     return res.status(200).json({ status: 'success', response: responseText, text: responseText });
   } catch (error: any) {
     console.error('Guru Chat Runtime Exception in /api/chat:', error);
-    const fallbackResponse = `■ 1. DIAGNOSIS & CAUSE
-We encountered a brief network delay while fetching real-time field context.
-
-■ 2. LOCALIZED TREATMENT & APPLICATION TIMING
-For standard crop health issues in ${activeLocation}, ensure proper field drainage and inspect root nodes for fungal infestation.
-⚠️ Weather Warning: Always check local rain conditions prior to chemical application.
-
-■ 3. SOIL PROFILE ADJUSTMENT
-Maintain balanced organic compost and apply standard N-P-K according to regional recommendations for your crop.
-
-💡 Would you like to check current market rates for organic fertilizers at authorized agri-dealers near your location in ${activeLocation}?`;
-
-    return res.status(200).json({
-      status: 'fallback',
-      response: fallbackResponse,
-      text: fallbackResponse
+    return res.status(500).json({
+      error: 'Krutha Guru is temporarily unavailable. Please try again.'
     });
   }
 });

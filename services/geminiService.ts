@@ -31,38 +31,74 @@ export class GeminiService {
         const decoder = new TextDecoder();
         let buffer = '';
 
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          buffer += decoder.decode(value, { stream: true });
-          const lines = buffer.split('\n');
-          buffer = lines.pop() || '';
+        try {
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            buffer += decoder.decode(value, { stream: true });
+            const lines = buffer.split('\n');
+            buffer = lines.pop() || '';
 
-          for (const line of lines) {
-            const trimmed = line.trim();
-            if (!trimmed) continue;
-            if (trimmed.startsWith('data:')) {
-              const jsonStr = trimmed.replace(/^data:\s*/, '');
-              try {
-                const parsed = JSON.parse(jsonStr);
-                if (parsed.done) continue;
-                if (parsed.error) throw new Error(parsed.error);
-                if (parsed.text !== undefined || parsed.grounding) {
-                  yield { 
-                    text: parsed.text || '',
-                    candidates: parsed.grounding ? [{ groundingMetadata: parsed.grounding }] : []
-                  };
+            for (const line of lines) {
+              const trimmed = line.trim();
+              if (!trimmed) continue;
+              if (trimmed.startsWith('data:')) {
+                const jsonStr = trimmed.replace(/^data:\s*/, '');
+                try {
+                  const parsed = JSON.parse(jsonStr);
+                  if (parsed.done) {
+                    return;
+                  }
+                  if (parsed.error) {
+                    throw new Error(parsed.error);
+                  }
+                  if (parsed.text !== undefined || parsed.grounding) {
+                    yield { 
+                      text: parsed.text || '',
+                      candidates: parsed.grounding ? [{ groundingMetadata: parsed.grounding }] : []
+                    };
+                  }
+                } catch (e: any) {
+                  if (e?.message && !e.message.includes('JSON') && !e.message.includes('token')) {
+                    throw e;
+                  }
                 }
-              } catch (e: any) {
-                if (e?.message && !e.message.includes('JSON') && !e.message.includes('token')) {
-                  throw e;
-                }
-                yield { text: jsonStr };
               }
-            } else {
-              yield { text: trimmed };
             }
           }
+
+          // Process any remaining buffered data
+          buffer += decoder.decode();
+          if (buffer.trim()) {
+            const lines = buffer.split('\n');
+            for (const line of lines) {
+              const trimmed = line.trim();
+              if (!trimmed) continue;
+              if (trimmed.startsWith('data:')) {
+                const jsonStr = trimmed.replace(/^data:\s*/, '');
+                try {
+                  const parsed = JSON.parse(jsonStr);
+                  if (parsed.done) return;
+                  if (parsed.error) throw new Error(parsed.error);
+                  if (parsed.text !== undefined || parsed.grounding) {
+                    yield { 
+                      text: parsed.text || '',
+                      candidates: parsed.grounding ? [{ groundingMetadata: parsed.grounding }] : []
+                    };
+                  }
+                } catch (e: any) {
+                  if (e?.message && !e.message.includes('JSON') && !e.message.includes('token')) {
+                    throw e;
+                  }
+                }
+              }
+            }
+          }
+        } finally {
+          try {
+            await reader.cancel();
+          } catch {}
+          reader.releaseLock();
         }
       } else {
         const data = await response.json();

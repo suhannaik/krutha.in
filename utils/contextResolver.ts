@@ -76,14 +76,14 @@ export const fetchLocalWeather = async (lat = 13.9299, lon = 75.5681) => {
     const data = await res.json();
     
     return {
-      tempC: data.current_weather?.temperature ?? 28,
-      humidity: data.hourly?.relativehumidity_2m?.[0] || 75,
+      tempC: data.current_weather?.temperature,
+      humidity: data.hourly?.relativehumidity_2m?.[0],
       condition: (data.current_weather?.weathercode ?? 0) > 50 ? "Rainy" : "Clear/Cloudy",
       rainForecast: (data.hourly?.precipitation_probability?.[0] || 0) > 40,
     };
   } catch (err) {
-    console.warn("Could not fetch live weather, using seasonal defaults:", err);
-    return { tempC: 28, humidity: 80, condition: "Moderate", rainForecast: false };
+    console.warn("Could not fetch live weather:", err);
+    return undefined;
   }
 };
 

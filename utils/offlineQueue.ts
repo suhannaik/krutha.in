@@ -1,32 +1,10 @@
-import { openDB, DBSchema, IDBPDatabase } from 'idb';
+import { IDBPDatabase } from 'idb';
+import { getDB, KruthaDB, QueuedChatItem } from '../src/utils/offlineDb';
 
-export interface QueuedChatItem {
-  id: string;
-  prompt: string;
-  imageDataUri?: string;
-  timestamp: number;
-  status: 'pending' | 'syncing' | 'failed';
-}
+export type { QueuedChatItem, KruthaDB };
+export { getDB };
 
-interface KruthaDB extends DBSchema {
-  chat_queue: {
-    key: string;
-    value: QueuedChatItem;
-  };
-}
-
-const DB_NAME = 'krutha-offline-db';
 const STORE_NAME = 'chat_queue';
-
-export const getDB = async (): Promise<IDBPDatabase<KruthaDB>> => {
-  return openDB<KruthaDB>(DB_NAME, 1, {
-    upgrade(db) {
-      if (!db.objectStoreNames.contains(STORE_NAME)) {
-        db.createObjectStore(STORE_NAME, { keyPath: 'id' });
-      }
-    },
-  });
-};
 
 export const enqueueOfflineChat = async (prompt: string, imageDataUri?: string): Promise<QueuedChatItem> => {
   const db = await getDB();

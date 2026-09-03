@@ -2,13 +2,15 @@
 
 export const buildContextualPrompt = (userPrompt: string, context: any = {}) => {
   const district = context.district || context.location || "Shivamogga";
-  const soilContextStr = context.soilProfile || context.soilData
-    ? `SOIL HEALTH DATA: pH: ${(context.soilProfile || context.soilData).ph || '6.5'}, Nitrogen: ${(context.soilProfile || context.soilData).nitrogenStatus || (context.soilProfile || context.soilData).nitrogen || 'Low'}, Phosphorus: ${(context.soilProfile || context.soilData).phosphorusStatus || (context.soilProfile || context.soilData).phosphorus || 'Medium'}, Potassium: ${(context.soilProfile || context.soilData).potassiumStatus || (context.soilProfile || context.soilData).potassium || 'High'}`
-    : `SOIL HEALTH DATA: pH: 6.5, Nitrogen: Low, Phosphorus: Medium, Potassium: High (Standard regional soil profile for ${district})`;
+  const hasRealSoil = !!(context.soilProfile || context.soilData);
+  const soilContextStr = hasRealSoil
+    ? `SOIL HEALTH DATA: pH: ${(context.soilProfile || context.soilData).ph ?? 'Not tested'}, Nitrogen: ${(context.soilProfile || context.soilData).nitrogenStatus || (context.soilProfile || context.soilData).nitrogen || 'Not tested'}, Phosphorus: ${(context.soilProfile || context.soilData).phosphorusStatus || (context.soilProfile || context.soilData).phosphorus || 'Not tested'}, Potassium: ${(context.soilProfile || context.soilData).potassiumStatus || (context.soilProfile || context.soilData).potassium || 'Not tested'}`
+    : `SOIL HEALTH DATA: Unavailable (Do not assume or fabricate soil test values. Provide general agronomic guidance based on observable symptoms).`;
 
-  const weatherContextStr = context.weather || context.weatherData
-    ? `CURRENT LOCAL WEATHER (${district}): ${(context.weather || context.weatherData).tempC || 28}°C, Humidity: ${(context.weather || context.weatherData).humidity || 75}%, Condition: ${(context.weather || context.weatherData).condition || 'Clear/Partly Cloudy'}, Rain Risk Next 6-12 hrs: ${(context.weather || context.weatherData).rainForecast ? 'HIGH' : 'LOW'}`
-    : `CURRENT LOCAL WEATHER (${district}): 28°C, Humidity: 75%, Rain Risk: LOW`;
+  const hasRealWeather = !!(context.weather || context.weatherData);
+  const weatherContextStr = hasRealWeather
+    ? `CURRENT LOCAL WEATHER (${district}): ${(context.weather || context.weatherData).tempC ?? '--'}°C, Humidity: ${(context.weather || context.weatherData).humidity ?? '--'}%, Condition: ${(context.weather || context.weatherData).condition || 'Clear/Cloudy'}, Rain Risk: ${(context.weather || context.weatherData).rainForecast ? 'HIGH' : 'LOW'}`
+    : `CURRENT LOCAL WEATHER (${district}): Unavailable (Do not assume or fabricate weather values).`;
 
   return `
 [INJECTED CONTEXT]

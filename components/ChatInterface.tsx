@@ -56,44 +56,44 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({
   const activeModelMessageIdRef = useRef<string | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
 
-  // Monitor network status and auto-replay offline queue on reconnection
+  // Monitor network status and auto-replay offline queue ONLY on actual reconnection
   useEffect(() => {
     const handleOnline = async () => {
       setIsOnline(true);
-      console.log('[OFFLINE QUEUE] Connection restored. Replaying pending offline messages...');
-      await syncOfflineQueue(async (item) => {
-        try {
-          const res = await fetch('/api/ai/chat', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              query: item.prompt,
-              profile,
-              imageBase64: item.imageDataUri
-            })
-          });
-          return res.ok;
-        } catch (syncErr) {
-          console.error('[OFFLINE QUEUE] Sync replay failed:', syncErr);
-          return false;
-        }
-      });
+      // Only replay offline queue if chat is NOT currently active
+      if (isLoading) return;
+      try {
+        await syncOfflineQueue(async (item) => {
+          try {
+            const res = await fetch('/api/ai/chat', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                query: item.prompt,
+                profile,
+                imageBase64: item.imageDataUri
+              })
+            });
+            return res.ok;
+          } catch (syncErr) {
+            console.warn('[OFFLINE QUEUE] Sync replay failed:', syncErr);
+            return false;
+          }
+        });
+      } catch (err) {
+        console.warn('[OFFLINE QUEUE] Sync error caught:', err);
+      }
     };
     const handleOffline = () => setIsOnline(false);
 
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
 
-    // Initial check on mount
-    if (navigator.onLine) {
-      handleOnline();
-    }
-
     return () => {
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
     };
-  }, [profile]);
+  }, [profile, isLoading]);
 
   // Synchronize batched streamedText into the active model message
   useEffect(() => {
@@ -220,24 +220,21 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({
     setInput('');
     setSelectedImage(null);
 
-    // 1. Save user action instantly to local IndexedDB (Optimistic Update)
-    try {
-      const db = await dbPromise;
-      await db.put('chat_messages', {
-        id: userMsgId,
-        role: 'user',
-        text: textToSend,
-        imageUri: currentSelectedImage || undefined,
-        status: currentlyOnline ? 'synced' : 'pending',
-        timestamp: Date.now()
-      });
-
-      // If offline, enqueue into robust PWA replay queue
-      if (!currentlyOnline) {
-        await enqueueOfflineChat(textToSend, currentSelectedImage || undefined);
-      }
-    } catch (e) {
-      console.warn('IndexedDB save failed:', e);
+    // 1. Save user action instantly to local IndexedDB (Non-blocking)
+    if (currentlyOnline) {
+      dbPromise
+        .then(db => db.put('chat_messages', {
+          id: userMsgId,
+          role: 'user',
+          text: textToSend,
+          imageUri: currentSelectedImage || undefined,
+          status: 'synced',
+          timestamp: Date.now()
+        }))
+        .catch(e => console.warn('IndexedDB save failed:', e));
+    } else {
+      enqueueOfflineChat(textToSend, currentSelectedImage || undefined)
+        .catch(e => console.warn('Offline enqueue failed:', e));
     }
 
     // --- OFFLINE EXECUTION PATH ---
@@ -457,19 +454,16 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({
           } : m
         ));
 
-        // Save completed response to IndexedDB
-        try {
-          const db = await dbPromise;
-          await db.put('chat_messages', {
+        // Save completed response to IndexedDB (Non-blocking)
+        dbPromise
+          .then(db => db.put('chat_messages', {
             id: modelMessageId,
             role: 'model',
             text: processedText,
             status: 'synced',
             timestamp: Date.now()
-          });
-        } catch (e) {
-          console.warn('IndexedDB save failed:', e);
-        }
+          }))
+          .catch(e => console.warn('IndexedDB save failed:', e));
 
         if (voiceAssistEnabled) {
           handleSpeak(processedText);

@@ -1,4 +1,12 @@
-import { openDB, DBSchema } from 'idb';
+import { openDB, DBSchema, IDBPDatabase } from 'idb';
+
+export interface QueuedChatItem {
+  id: string;
+  prompt: string;
+  imageDataUri?: string;
+  timestamp: number;
+  status: 'pending' | 'syncing' | 'failed';
+}
 
 export interface KruthaDB extends DBSchema {
   chat_messages: {
@@ -25,16 +33,49 @@ export interface KruthaDB extends DBSchema {
       syncedWithServer: boolean;
     };
   };
+  chat_queue: {
+    key: string;
+    value: QueuedChatItem;
+  };
 }
 
-export const dbPromise = openDB<KruthaDB>('krutha-offline-db', 1, {
-  upgrade(db) {
-    const chatStore = db.createObjectStore('chat_messages', { keyPath: 'id' });
-    chatStore.createIndex('by-timestamp', 'timestamp');
-    
-    db.createObjectStore('disease_scans', { keyPath: 'id' });
+export const DB_NAME = 'krutha-offline-db';
+export const DB_VERSION = 2;
+
+export const dbPromise: Promise<IDBPDatabase<KruthaDB>> = openDB<KruthaDB>(DB_NAME, DB_VERSION, {
+  upgrade(db, oldVersion, newVersion, transaction) {
+    // 1. Ensure 'chat_messages' store exists with its index
+    if (!db.objectStoreNames.contains('chat_messages')) {
+      const chatStore = db.createObjectStore('chat_messages', { keyPath: 'id' });
+      chatStore.createIndex('by-timestamp', 'timestamp');
+    } else {
+      const chatStore = transaction.objectStore('chat_messages');
+      if (!chatStore.indexNames.contains('by-timestamp')) {
+        chatStore.createIndex('by-timestamp', 'timestamp');
+      }
+    }
+
+    // 2. Ensure 'disease_scans' store exists
+    if (!db.objectStoreNames.contains('disease_scans')) {
+      db.createObjectStore('disease_scans', { keyPath: 'id' });
+    }
+
+    // 3. Ensure 'chat_queue' store exists
+    if (!db.objectStoreNames.contains('chat_queue')) {
+      db.createObjectStore('chat_queue', { keyPath: 'id' });
+    }
+  },
+  blocked() {
+    console.warn('[IndexedDB] Database upgrade blocked by an open connection.');
+  },
+  blocking() {
+    console.warn('[IndexedDB] Database connection blocking a newer version upgrade.');
   },
 });
+
+export const getDB = async (): Promise<IDBPDatabase<KruthaDB>> => {
+  return dbPromise;
+};
 
 // Helper functions for convenient offline operations
 export async function saveChatMessage(message: {
