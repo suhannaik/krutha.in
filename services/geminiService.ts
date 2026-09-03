@@ -23,7 +23,17 @@ export class GeminiService {
       
       if (!response.ok) {
         const errorData = await response.json().catch(() => ({}));
-        throw new Error(errorData.error || "AI Proxy failed");
+        throw new Error(errorData.error || "AI service temporarily unavailable");
+      }
+
+      const contentType = response.headers.get('content-type') || '';
+      if (contentType.includes('application/json')) {
+        const data = await response.json();
+        yield { 
+          text: data.text || '',
+          candidates: []
+        };
+        return;
       }
 
       if (response.body) {

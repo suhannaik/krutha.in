@@ -303,198 +303,121 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ...profile, lastSearches: updatedSearches })
-    });
-
-    // Setup 30-Second Timeout AbortController
-    if (abortControllerRef.current) {
-      abortControllerRef.current.abort();
-    }
-    const controller = new AbortController();
-    abortControllerRef.current = controller;
-
-    const timeoutId = setTimeout(() => {
-      setStatusText('Still searching APMC and agricultural database...');
-    }, 10000);
-
-    const maxTimeoutId = setTimeout(() => {
-      controller.abort();
-      setIsLoading(false);
-      setMessages(prev => [
-        ...prev,
-        {
-          id: (Date.now() + 1).toString(),
-          role: 'model',
-          text: '⚠️ Response timed out. Krutha could not establish a stable connection. Please click retry.',
-          sources: []
-        }
-      ]);
-    }, 30000);
-
-    let accumulatedText = '';
-    let finalResponse: any = null;
-    let modelMessageId = '';
-
-    resetStream();
-    activeModelMessageIdRef.current = null;
+    }).catch(() => {});
 
     try {
       const isVoice = !!customInput?.startsWith("[VOICE]") || isListening;
       const cleanInput = isVoice ? textToSend.replace("[VOICE]", "").trim() : textToSend;
 
-      const stream = gemini.current.getDeepAnswerStream(
-        cleanInput, 
-        profile, 
-        userMessage.image, 
-        isVoice,
-        controller.signal
-      );
-      
-      for await (const chunk of stream) {
-        const chunkText = chunk.text || "";
-        accumulatedText += chunkText;
-        finalResponse = chunk;
+      const conversationHistory = messages.map(m => ({
+        role: m.role,
+        message: m.text
+      }));
 
-        if (!modelMessageId) {
-          // First chunk: clear timeouts, create the model message and hide loading indicator immediately
-          clearTimeout(timeoutId);
-          clearTimeout(maxTimeoutId);
-          modelMessageId = (Date.now() + 1).toString();
-          activeModelMessageIdRef.current = modelMessageId;
-          const initialModelMessage: ChatMessage = {
-            id: modelMessageId,
-            role: 'model',
-            text: chunkText,
-            status: 'synced',
-            sources: []
-          };
-          setMessages(prev => [...prev, initialModelMessage]);
-          setIsLoading(false); // Hide loading animation as soon as first chunk arrives
-        }
+      const farmContext = {
+        district: profile.district || profile.location || '',
+        crops: profile.preferredCrops || [],
+        soilData: profile.soilHealthReport || null
+      };
 
-        if (chunkText) {
-          pushChunk(chunkText);
-        }
+      const language = profile.language || 'English';
+
+      const response = await fetch('/api/ai/chat', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Accept': 'application/json'
+        },
+        body: JSON.stringify({
+          message: cleanInput,
+          language,
+          conversationHistory,
+          farmContext,
+          imageBase64: userMessage.image || undefined,
+          isVoiceRequest: isVoice
+        })
+      });
+
+      const data = await response.json().catch(() => null);
+
+      if (!response.ok || !data || data.success === false) {
+        const errorMsg = data?.error || 'AI service temporarily unavailable';
+        throw new Error(errorMsg);
       }
 
-      // If stream finished without any chunks arriving
-      if (!modelMessageId) {
-        clearTimeout(timeoutId);
-        clearTimeout(maxTimeoutId);
-        setIsLoading(false);
-        if (accumulatedText) {
-          modelMessageId = (Date.now() + 1).toString();
-          activeModelMessageIdRef.current = modelMessageId;
-          setMessages(prev => [...prev, {
-            id: modelMessageId,
-            role: 'model',
-            text: accumulatedText,
-            status: 'synced',
-            sources: []
-          }]);
-        }
+      let responseText = data.text || '';
+      const modelMessageId = (Date.now() + 1).toString();
+
+      // Parse optional media tags if any in text
+      let videoUrl: string | undefined;
+      let pdfUrl: string | undefined;
+      let moreInfo: string | undefined;
+      let videoPrompt: string | undefined;
+
+      const videoMatch = responseText.match(/\[VIDEO_GUIDE:\s*(https?:\/\/[^\s\]]+)\]/i);
+      if (videoMatch) {
+        videoUrl = videoMatch[1];
+        responseText = responseText.replace(/\[VIDEO_GUIDE:\s*https?:\/\/[^\s\]]+\]/i, '').trim();
       }
 
-      // After stream ends, extract metadata
-      const rawGrounding = finalResponse?.candidates?.[0]?.groundingMetadata;
-      const groundingSources = rawGrounding?.groundingChunks || [];
-      const searchQueries = rawGrounding?.webSearchQueries || [];
-      
-      if (modelMessageId) {
-        // Parse Structured Footer
-        let videoUrl: string | undefined;
-        let pdfUrl: string | undefined;
-        let moreInfo: string | undefined;
-        let videoPrompt: string | undefined;
-        let processedText = accumulatedText;
-
-        const videoMatch = processedText.match(/\[VIDEO_GUIDE:\s*(https?:\/\/[^\s\]]+)\]/i);
-        if (videoMatch) {
-          videoUrl = videoMatch[1];
-          processedText = processedText.replace(/\[VIDEO_GUIDE:\s*https?:\/\/[^\s\]]+\]/i, '').trim();
-        }
-
-        const pdfMatch = processedText.match(/\[PDF_GUIDE:\s*([^\]]+)\]/i);
-        if (pdfMatch) {
-          pdfUrl = pdfMatch[1];
-          processedText = processedText.replace(/\[PDF_GUIDE:\s*[^\]]+\]/i, '').trim();
-        }
-
-        const infoMatch = processedText.match(/\[MORE_INFO:\s*([^\]]+)\]/i);
-        if (infoMatch) {
-          moreInfo = infoMatch[1];
-          processedText = processedText.replace(/\[MORE_INFO:\s*[^\]]+\]/i, '').trim();
-        }
-
-        const promptMatch = processedText.match(/\[VIDEO_PROMPT:\s*([^\]]+)\]/i);
-        if (promptMatch) {
-          videoPrompt = promptMatch[1];
-          processedText = processedText.replace(/\[VIDEO_PROMPT:\s*[^\]]+\]/i, '').trim();
-        }
-
-        const parsedSources = groundingSources.length > 0
-          ? groundingSources.map((s: any) => ({
-              title: s.web?.title || s.maps?.title || 'APMC/Official Data',
-              uri: s.web?.uri || s.maps?.uri || '#'
-            }))
-          : searchQueries.map((q: string) => ({
-              title: `Search: ${q}`,
-              uri: `https://www.google.com/search?q=${encodeURIComponent(q)}`
-            }));
-
-        setMessages(prev => prev.map(m => 
-          m.id === modelMessageId ? { 
-            ...m, 
-            text: processedText,
-            videoUrl,
-            pdfUrl,
-            moreInfo,
-            videoPrompt,
-            status: 'synced',
-            sources: parsedSources
-          } : m
-        ));
-
-        // Save completed response to IndexedDB (Non-blocking)
-        dbPromise
-          .then(db => db.put('chat_messages', {
-            id: modelMessageId,
-            role: 'model',
-            text: processedText,
-            status: 'synced',
-            timestamp: Date.now()
-          }))
-          .catch(e => console.warn('IndexedDB save failed:', e));
-
-        if (voiceAssistEnabled) {
-          handleSpeak(processedText);
-        }
+      const pdfMatch = responseText.match(/\[PDF_GUIDE:\s*([^\]]+)\]/i);
+      if (pdfMatch) {
+        pdfUrl = pdfMatch[1];
+        responseText = responseText.replace(/\[PDF_GUIDE:\s*[^\]]+\]/i, '').trim();
       }
 
+      const infoMatch = responseText.match(/\[MORE_INFO:\s*([^\]]+)\]/i);
+      if (infoMatch) {
+        moreInfo = infoMatch[1];
+        responseText = responseText.replace(/\[MORE_INFO:\s*[^\]]+\]/i, '').trim();
+      }
+
+      const promptMatch = responseText.match(/\[VIDEO_PROMPT:\s*([^\]]+)\]/i);
+      if (promptMatch) {
+        videoPrompt = promptMatch[1];
+        responseText = responseText.replace(/\[VIDEO_PROMPT:\s*[^\]]+\]/i, '').trim();
+      }
+
+      const newModelMessage: ChatMessage = {
+        id: modelMessageId,
+        role: 'model',
+        text: responseText,
+        videoUrl,
+        pdfUrl,
+        moreInfo,
+        videoPrompt,
+        status: 'synced',
+        sources: []
+      };
+
+      setMessages(prev => [...prev, newModelMessage]);
+
+      // Save completed response to IndexedDB (Non-blocking)
+      dbPromise
+        .then(db => db.put('chat_messages', {
+          id: modelMessageId,
+          role: 'model',
+          text: responseText,
+          status: 'synced',
+          timestamp: Date.now()
+        }))
+        .catch(e => console.warn('IndexedDB save failed:', e));
+
+      if (voiceAssistEnabled) {
+        handleSpeak(responseText);
+      }
     } catch (err: any) {
-      if (err.name === 'AbortError') {
-        console.warn('Chat request aborted by user or timeout');
-        return;
-      }
-      console.error(err);
-      setIsLoading(false);
-      const errorId = Date.now().toString();
-      
-      let errorMessage = "Sorry, I encountered an error. Please try again.";
-      if (err.message?.includes("API Key missing or invalid")) {
-        errorMessage = "⚠️ AI Guru is currently offline due to an invalid API Key. Please check your Google Cloud deployment settings.";
-      } else if (err.message?.includes("AI Proxy failed") || err.message?.includes("Network error")) {
-        errorMessage = "❌ Network error while communicating with Krutha. Please check your internet or server status and try again.";
-      }
+      console.error('Guru Chat Error:', err);
+      const errorId = (Date.now() + 1).toString();
+      const displayError = err?.message || 'AI service temporarily unavailable';
 
-      setMessages(prev => [...prev, { 
-        id: errorId, 
-        role: 'model', 
-        text: errorMessage,
+      setMessages(prev => [...prev, {
+        id: errorId,
+        role: 'model',
+        text: `⚠️ ${displayError}`,
         sources: []
       }]);
     } finally {
-      clearTimeout(timeoutId);
-      clearTimeout(maxTimeoutId);
       setIsLoading(false);
     }
   };

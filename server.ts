@@ -928,28 +928,59 @@ async function callGeminiGenerateContentStream(ai: GoogleGenAI, params: any): Pr
   }
 }
 
-// 4. STREAMING AI CHAT WITH SSE & METADATA
+// 4. NON-STREAMING JSON AI CHAT (KRUTHA GURU)
 app.post('/api/ai/chat', async (req: any, res: any) => {
-  const { query, message, profile, history, imageBase64, isVoiceRequest } = req.body || {};
-  const promptText = message || query || '';
+  console.log('[GURU] request received');
 
-  const isStream = req.headers?.accept?.includes('text/event-stream') || req.body?.stream || req.path?.includes('stream');
+  const {
+    message,
+    query,
+    language,
+    conversationHistory,
+    history,
+    farmContext,
+    profile: incomingProfile,
+    imageBase64,
+    isVoiceRequest
+  } = req.body || {};
 
+  const promptText = (typeof message === 'string' ? message : typeof query === 'string' ? query : '').trim();
+
+  // 1. Validate the request
+  if (!promptText && !imageBase64) {
+    console.error('[GURU] Gemini request failed');
+    return res.status(400).json({
+      success: false,
+      error: 'Question cannot be empty'
+    });
+  }
+
+  // 2. Validate backend GEMINI_API_KEY
   const rawKey = process.env.GEMINI_API_KEY || '';
   const apiKey = rawKey.trim().replace(/^["']|["']$/g, '');
 
   if (!apiKey || apiKey === 'YOUR_GEMINI_API_KEY_HERE') {
-    if (isStream) {
-      res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
-      res.write(`data: ${JSON.stringify({ error: 'AI API Key missing or invalid' })}\n\n`);
-      res.end();
-      return;
-    }
-    return res.status(500).json({ error: 'AI API Key missing or invalid' });
+    console.error('[GURU] Gemini request failed');
+    return res.status(500).json({
+      success: false,
+      error: 'AI service temporarily unavailable'
+    });
   }
 
+  let timeoutHandle: any;
   try {
     const ai = new GoogleGenAI({ apiKey });
+
+    // Effective profile & context without external API dependencies
+    const effectiveLanguage = language || incomingProfile?.language || 'English';
+    const effectiveProfile = {
+      ...(incomingProfile || {}),
+      language: effectiveLanguage,
+      district: farmContext?.district || incomingProfile?.district || farmContext?.location || '',
+      preferredCrops: farmContext?.crops || farmContext?.preferredCrops || incomingProfile?.preferredCrops || [],
+      soilCard: farmContext?.soilData || farmContext?.soilCard || incomingProfile?.soilCard
+    };
+
     const parts: any[] = [];
     if (imageBase64) {
       const base64Data = imageBase64.includes(',') ? imageBase64.split(',')[1] : imageBase64;
@@ -961,73 +992,75 @@ app.post('/api/ai/chat', async (req: any, res: any) => {
     const finalPrompt = isVoiceRequest ? `[VOICE_REQUEST] ${promptText}` : promptText;
     parts.push({ text: finalPrompt });
 
-    const requiresLiveSearch = /(?:mandi|rate|price|market|today|current|news|weather|apmc|ಬೆಲೆ|ದರ|ಮಾರುಕಟ್ಟೆ)/i.test(promptText);
-    const tools = requiresLiveSearch ? [{ googleSearch: {} }] : undefined;
+    // Build contents with optional conversation history
+    const contents: any[] = [];
+    const rawHistory = Array.isArray(conversationHistory) 
+      ? conversationHistory 
+      : Array.isArray(history) 
+      ? history 
+      : [];
 
-    if (isStream) {
-      res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
-      res.setHeader('Cache-Control', 'no-cache, no-transform');
-      res.setHeader('Connection', 'keep-alive');
-      res.setHeader('X-Accel-Buffering', 'no');
-      if (typeof res.flushHeaders === 'function') {
-        res.flushHeaders();
-      }
-
-      const streamResult = await callGeminiGenerateContentStream(ai, {
-        model: getActiveGeminiModel(),
-        contents: [{ parts, role: 'user' }],
-        config: {
-          maxOutputTokens: 2048,
-          temperature: 0.3,
-          systemInstruction: getSystemInstruction(profile),
-          ...(tools ? { tools } : {})
-        }
-      });
-
-      for await (const chunk of streamResult) {
-        const text = chunk.text || '';
-        const grounding = chunk.candidates?.[0]?.groundingMetadata;
-        if (text || grounding) {
-          res.write(`data: ${JSON.stringify({ text, grounding })}\n\n`);
-          if (res.flush) res.flush();
+    if (rawHistory.length > 0) {
+      const recentHistory = rawHistory.slice(-6);
+      for (const item of recentHistory) {
+        const itemText = (typeof item.message === 'string' ? item.message : typeof item.text === 'string' ? item.text : '').trim();
+        if (itemText) {
+          contents.push({
+            role: item.role === 'model' || item.role === 'assistant' ? 'model' : 'user',
+            parts: [{ text: itemText }]
+          });
         }
       }
-
-      res.write(`data: ${JSON.stringify({ done: true })}\n\n`);
-      res.end();
-      return;
     }
 
-    const response = await callGeminiGenerateContent(ai, {
+    contents.push({
+      role: 'user',
+      parts
+    });
+
+    // 3. Call Gemini using currently working Gemini production model
+    console.log('[GURU] calling Gemini');
+
+    // Server-side timeout protection (25s)
+    const TIMEOUT_MS = 25000;
+    const timeoutPromise = new Promise((_, reject) => {
+      timeoutHandle = setTimeout(() => {
+        reject(new Error('TIMEOUT'));
+      }, TIMEOUT_MS);
+    });
+
+    const geminiCallPromise = callGeminiGenerateContent(ai, {
       model: getActiveGeminiModel(),
-      contents: [{ parts, role: 'user' }],
+      contents,
       config: {
         maxOutputTokens: 2048,
         temperature: 0.3,
-        systemInstruction: getSystemInstruction(profile),
-        ...(tools ? { tools } : {})
+        systemInstruction: getSystemInstruction(effectiveProfile)
+        // No Google Search grounding for normal Guru questions
       }
     });
 
-    const resultText = response.text || "I'm sorry, I couldn't generate a response.";
-    res.json({ 
-      text: resultText,
-      sources: response.candidates?.[0]?.groundingMetadata?.groundingChunks || []
+    const response: any = await Promise.race([geminiCallPromise, timeoutPromise]);
+    clearTimeout(timeoutHandle);
+    console.log('[GURU] Gemini response received');
+
+    const resultText = response?.text || '';
+    if (!resultText) {
+      throw new Error('Empty response from Gemini');
+    }
+
+    console.log('[GURU] response sent');
+    return res.status(200).json({
+      success: true,
+      text: resultText
     });
   } catch (error: any) {
-    console.error('AI Stream Error:', error.message);
-    if (isStream) {
-      if (!res.headersSent) {
-        res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
-        res.setHeader('Cache-Control', 'no-cache, no-transform');
-        res.setHeader('Connection', 'keep-alive');
-        if (typeof res.flushHeaders === 'function') res.flushHeaders();
-      }
-      res.write(`data: ${JSON.stringify({ error: 'Krutha Guru is temporarily unavailable. Please try again.' })}\n\n`);
-      res.end();
-    } else {
-      res.status(500).json({ error: 'Krutha Guru is temporarily unavailable. Please try again.' });
-    }
+    if (timeoutHandle) clearTimeout(timeoutHandle);
+    console.error('[GURU] Gemini request failed');
+    return res.status(500).json({
+      success: false,
+      error: 'AI service temporarily unavailable'
+    });
   }
 });
 
