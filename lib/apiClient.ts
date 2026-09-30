@@ -16,11 +16,16 @@ export const fetchWithAuth = async (url: string, options: RequestInit = {}): Pro
       let refreshSuccess = false;
 
       if (currentUser) {
-        // Recover session using active Firebase Auth state
+        // Recover session using active Firebase Auth state with verified ID token
+        const idToken = await currentUser.getIdToken();
         const syncRes = await fetch('/api/auth/firebase-sync', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${idToken}`
+          },
           body: JSON.stringify({
+            idToken,
             uid: currentUser.uid,
             email: currentUser.email,
             displayName: currentUser.displayName,

@@ -3,7 +3,7 @@ import React from 'react';
 export interface TickerItem {
   commodity: string;
   price: number;
-  trend: 'up' | 'down' | 'stable';
+  trend?: 'up' | 'down' | 'stable' | 'unavailable' | null;
   unit?: string;
   market?: string;
 }
@@ -14,14 +14,18 @@ export interface MandiTickerProps {
 }
 
 export const MandiTicker: React.FC<MandiTickerProps> = ({ items, onSelectCommodity }) => {
-  const displayItems = items && items.length > 0 ? items : [
-    { commodity: 'Arecanut (Shivamogga)', price: 48500, trend: 'up' as const },
-    { commodity: 'Paddy (Grade A)', price: 2300, trend: 'stable' as const },
-    { commodity: 'Black Pepper', price: 62000, trend: 'up' as const },
-    { commodity: 'Coconut (1000 items)', price: 18000, trend: 'down' as const },
-    { commodity: 'Cardamom (Idukki)', price: 145000, trend: 'up' as const },
-    { commodity: 'Ginger (Green)', price: 4200, trend: 'stable' as const }
-  ];
+  if (!items || items.length === 0) {
+    return (
+      <div className="w-full bg-stone-900 text-stone-100 py-2.5 px-4 overflow-x-auto whitespace-nowrap scrollbar-none border-b border-stone-800 shadow-inner select-none">
+        <div className="inline-flex items-center gap-2.5 text-xs font-semibold text-stone-400">
+          <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse"></span>
+          <span>APMC Mandi: Loading verified market trade prices...</span>
+        </div>
+      </div>
+    );
+  }
+
+  const displayItems = items;
 
   return (
     <div className="w-full bg-stone-900 text-stone-100 py-2.5 px-4 overflow-x-auto whitespace-nowrap scrollbar-none border-b border-stone-800 shadow-inner select-none">
@@ -39,11 +43,14 @@ export const MandiTicker: React.FC<MandiTickerProps> = ({ items, onSelectCommodi
           >
             <span className="text-stone-300">{item.commodity}:</span>
             <span className="text-white font-extrabold">
-              ₹{item.price.toLocaleString('en-IN')}/{item.unit || 'Qtl'}
+              ₹{item.price.toLocaleString('en-IN', { maximumFractionDigits: 2 })}/{item.unit || 'Qtl'}
             </span>
-            <span className={item.trend === 'up' ? 'text-green-400 font-black' : item.trend === 'down' ? 'text-red-400 font-black' : 'text-stone-400'}>
-              {item.trend === 'up' ? '▲' : item.trend === 'down' ? '▼' : '●'}
-            </span>
+            {item.trend === 'up' && (
+              <span className="text-green-400 font-black">▲</span>
+            )}
+            {item.trend === 'down' && (
+              <span className="text-red-400 font-black">▼</span>
+            )}
           </button>
         ))}
       </div>

@@ -45,12 +45,142 @@
         "targetUserId": { "type": "string", "description": "UID of the user, or 'all' for global" }
       },
       "required": ["type", "title", "content", "timestamp"]
+    },
+    "FarmProfile": {
+      "title": "Farm Profile",
+      "description": "Stores individual farmer farm profile and crop data.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "userId": { "type": "string", "description": "Firebase UID of the owner" },
+        "farmerName": { "type": "string" },
+        "state": { "type": "string" },
+        "district": { "type": "string" },
+        "taluk": { "type": "string" },
+        "village": { "type": "string" },
+        "crop": { "type": "string" },
+        "farmArea": { "type": "string" },
+        "cropAge": { "type": "string" },
+        "irrigationType": { "type": "string" },
+        "soilInfo": { "type": "string" },
+        "notes": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "userId",
+        "farmerName",
+        "state",
+        "district",
+        "taluk",
+        "village",
+        "crop",
+        "farmArea",
+        "cropAge",
+        "irrigationType"
+      ]
+    },
+    "FarmMemory": {
+      "title": "Farm Memory",
+      "description": "Historical timeline of problems, treatments, observations, and results on a farmer's farm.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "userId": { "type": "string", "description": "Owner farmer user ID" },
+        "farmId": { "type": "string", "description": "Farm profile ID referencing user's farm profile" },
+        "crop": { "type": "string" },
+        "eventType": { 
+          "type": "string",
+          "enum": ["problem", "observation", "treatment", "action", "follow-up", "result"]
+        },
+        "title": { "type": "string" },
+        "description": { "type": "string" },
+        "photoUrl": { "type": "string" },
+        "guruAdvice": { "type": "string" },
+        "actionTaken": { "type": "string" },
+        "treatmentUsed": { "type": "string" },
+        "followUpDate": { "type": "string" },
+        "status": {
+          "type": "string",
+          "enum": ["open", "in_progress", "resolved", "monitoring"]
+        },
+        "result": { "type": "string" },
+        "farmerNotes": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "userId",
+        "farmId",
+        "crop",
+        "eventType",
+        "title",
+        "description",
+        "status"
+      ]
+    },
+    "SoilRecord": {
+      "title": "Soil Record",
+      "description": "Farmer-entered laboratory or diagnostic soil test measurements.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "userId": { "type": "string", "description": "Firebase UID of the owner" },
+        "farmId": { "type": "string", "description": "Farm profile ID" },
+        "testDate": { "type": "string", "description": "Date of the soil test" },
+        "soilType": { "type": "string" },
+        "ph": { "type": "number" },
+        "ec": { "type": "number" },
+        "ecUnit": { "type": "string" },
+        "organicCarbon": { "type": "number" },
+        "organicCarbonUnit": { "type": "string" },
+        "nitrogen": { "type": "number" },
+        "nitrogenUnit": { "type": "string" },
+        "phosphorus": { "type": "number" },
+        "phosphorusUnit": { "type": "string" },
+        "potassium": { "type": "number" },
+        "potassiumUnit": { "type": "string" },
+        "sulphur": { "type": "number" },
+        "sulphurUnit": { "type": "string" },
+        "zinc": { "type": "number" },
+        "zincUnit": { "type": "string" },
+        "iron": { "type": "number" },
+        "ironUnit": { "type": "string" },
+        "manganese": { "type": "number" },
+        "manganeseUnit": { "type": "string" },
+        "copper": { "type": "number" },
+        "copperUnit": { "type": "string" },
+        "boron": { "type": "number" },
+        "boronUnit": { "type": "string" },
+        "moisture": { "type": "number" },
+        "moistureUnit": { "type": "string" },
+        "laboratoryName": { "type": "string" },
+        "testReportReference": { "type": "string" },
+        "notes": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "farmId", "testDate"]
     }
   },
   "firestore": {
     "/profiles/{userId}": {
       "schema": "UserProfile",
       "description": "Individual farmer profiles."
+    },
+    "/farm_profiles/{userId}": {
+      "schema": "FarmProfile",
+      "description": "Individual farmer farm profile, secured strictly to owner UID."
+    },
+    "/farm_memories/{memoryId}": {
+      "schema": "FarmMemory",
+      "description": "Chronological events, actions, treatments, and logs for a farmer's crop and land."
+    },
+    "/soil_records/{soilRecordId}": {
+      "schema": "SoilRecord",
+      "description": "Farmer-entered laboratory soil test records, secured strictly to owner UID."
     },
     "/mandi_rates/{rateId}": {
       "schema": "MandiRate",

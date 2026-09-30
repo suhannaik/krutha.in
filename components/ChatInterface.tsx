@@ -2,19 +2,16 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { GeminiService } from '../services/geminiService';
-import { FarmerProfile, ChatMessage, AdBanner } from '../types';
+import { FarmerProfile, ChatMessage } from '../types';
 import { BottomNavigation } from './BottomNavigation';
-import { useBufferedStream } from '../hooks/useBufferedStream';
 import { ChatBubble } from './ChatBubble';
-import { dbPromise } from '../src/utils/offlineDb';
-import { classifyDiseaseOffline } from '../src/services/localDiseaseScanner';
+import { dbPromise, getAllChatMessages } from '../src/utils/offlineDb';
 import { compressImage } from '../utils/imageCompressor';
 import { enqueueOfflineChat, syncOfflineQueue } from '../utils/offlineQueue';
 import { speakDiagnosticResponse } from '../utils/speechSynthesis';
 import { 
   PaperAirplaneIcon, 
   PhotoIcon, 
-  VideoCameraIcon,
   SparklesIcon,
   CheckBadgeIcon,
   MicrophoneIcon,
@@ -33,6 +30,27 @@ interface ChatInterfaceProps {
   onChatReset?: () => void;
 }
 
+export const MAX_IMAGE_FALLBACK_BYTES = 5 * 1024 * 1024; // 5 MiB hard maximum fallback size
+
+export function sanitizeChatErrorMessage(rawError: any, isKannada: boolean): string {
+  const text = typeof rawError === 'string' ? rawError : rawError?.message || '';
+
+  const isTechnical =
+    !text ||
+    /FirebaseError|PERMISSION_DENIED|INTERNAL|500|404|403|fetch|NetworkError|TypeError|SyntaxError|at (?:server|node|dist|src)\b|http:\/\/|https:\/\/|apiKey|process\.env/i.test(text);
+
+  if (isTechnical) {
+    return isKannada
+      ? 'ಕೃಷಿ ಗುರು ಸೇವೆ ಪ್ರಸ್ತುತ ಲಭ್ಯವಿಲ್ಲ. ದಯವಿಟ್ಟು ನಿಮ್ಮ ಇಂಟರ್ನೆಟ್ ಸಂಪರ್ಕವನ್ನು ಪರೀಕ್ಷಿಸಿ ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.'
+      : 'Guru AI service is temporarily unavailable. Please check your connection and try again.';
+  }
+
+  return text;
+}
+
+import { getRegionalStarterPrompts } from '../utils/starterPrompts';
+export { getRegionalStarterPrompts };
+
 const ChatInterface: React.FC<ChatInterfaceProps> = ({ 
   profile, 
   onSearch, 
@@ -42,19 +60,57 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({
   onChatReset
 }) => {
   console.log("ChatInterface rendering, active language:", profile.language);
+  const isKannada = profile.language === 'Kannada';
+  const starterPrompts = getRegionalStarterPrompts(profile, isKannada);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [statusText, setStatusText] = useState('Krutha is thinking...');
   const [isListening, setIsListening] = useState(false);
   const [voiceAssistEnabled, setVoiceAssistEnabled] = useState(profile.voiceAssistEnabled ?? false);
-  const [generatingVideo, setGeneratingVideo] = useState(false);
   const [selectedImage, setSelectedImage] = useState<string | null>(null);
+  const [voiceError, setVoiceError] = useState<string | null>(null);
+  const [imageError, setImageError] = useState<string | null>(null);
+  const currentUserId = profile?.user?.id;
 
   const [isOnline, setIsOnline] = useState(typeof navigator !== 'undefined' ? navigator.onLine : true);
-  const { streamedText, pushChunk, resetStream } = useBufferedStream();
-  const activeModelMessageIdRef = useRef<string | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
+  const isSendingRef = useRef(false);
+
+  // Load user-scoped chat history on mount
+  useEffect(() => {
+    let isMounted = true;
+    if (currentUserId) {
+      getAllChatMessages(currentUserId).then(saved => {
+        if (isMounted && saved.length > 0) {
+          setMessages(prev => {
+            if (prev.length === 0) {
+              return saved.map(s => ({
+                id: s.id,
+                role: s.role,
+                text: s.text,
+                image: s.imageUri,
+                status: s.status,
+                sources: []
+              }));
+            }
+            return prev;
+          });
+        }
+      }).catch(err => console.warn('Failed to load user chat history:', err));
+    }
+    return () => { isMounted = false; };
+  }, [currentUserId]);
+
+  // Cleanup active Guru requests on unmount
+  useEffect(() => {
+    return () => {
+      if (abortControllerRef.current) {
+        abortControllerRef.current.abort();
+        abortControllerRef.current = null;
+      }
+    };
+  }, []);
 
   // Monitor network status and auto-replay offline queue ONLY on actual reconnection
   useEffect(() => {
@@ -62,8 +118,19 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({
       setIsOnline(true);
       // Only replay offline queue if chat is NOT currently active
       if (isLoading) return;
+
+      // Strict User Isolation: only replay if an explicit authenticated user ID exists
+      if (!currentUserId || typeof currentUserId !== 'string' || !currentUserId.trim()) {
+        return;
+      }
+
       try {
-        await syncOfflineQueue(async (item) => {
+        await syncOfflineQueue(currentUserId, async (item) => {
+          // Double safeguard: item must strictly belong to currentUserId
+          if (item.userId !== currentUserId) {
+            return false;
+          }
+
           try {
             const res = await fetch('/api/ai/chat', {
               method: 'POST',
@@ -74,7 +141,47 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({
                 imageBase64: item.imageDataUri
               })
             });
-            return res.ok;
+
+            if (!res.ok) {
+              return false;
+            }
+
+            const data = await res.json().catch(() => null);
+            if (!data || !data.success || !data.text || typeof data.text !== 'string') {
+              return false;
+            }
+
+            const modelMessageId = `replay_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+            const replayedModelMessage: ChatMessage = {
+              id: modelMessageId,
+              role: 'model',
+              text: data.text,
+              status: 'synced',
+              sources: []
+            };
+
+            // Display assistant response in active chat session and update pending user status
+            setMessages(prev => {
+              const updated = prev.map(m =>
+                (m.role === 'user' && m.text === item.prompt && m.status === 'pending')
+                  ? { ...m, status: 'synced' as const }
+                  : m
+              );
+              return [...updated, replayedModelMessage];
+            });
+
+            // Persist model response in IndexedDB with user scope
+            const db = await dbPromise;
+            await db.put('chat_messages', {
+              id: modelMessageId,
+              userId: currentUserId,
+              role: 'model',
+              text: data.text,
+              status: 'synced',
+              timestamp: Date.now()
+            });
+
+            return true;
           } catch (syncErr) {
             console.warn('[OFFLINE QUEUE] Sync replay failed:', syncErr);
             return false;
@@ -93,27 +200,8 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
     };
-  }, [profile, isLoading]);
+  }, [profile, isLoading, currentUserId]);
 
-  // Synchronize batched streamedText into the active model message
-  useEffect(() => {
-    if (activeModelMessageIdRef.current && streamedText) {
-      const activeId = activeModelMessageIdRef.current;
-      setMessages(prev => prev.map(m => 
-        m.id === activeId ? { ...m, text: streamedText } : m
-      ));
-    }
-  }, [streamedText]);
-
-  const handleVideoGeneration = (prompt: string) => {
-    setGeneratingVideo(true);
-    // In a real app, this would call a video gen API like Runway or Sora
-    setTimeout(() => {
-      setGeneratingVideo(false);
-      alert("Video generation successfully queued! You will receive a notification when it's ready.");
-    }, 5000);
-  };
-  const [activeAds, setActiveAds] = useState<AdBanner[]>([]);
   const chatEndRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -122,18 +210,6 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({
     }
   }, [initialQuery]);
 
-  useEffect(() => {
-    fetchAds();
-  }, []);
-
-  const fetchAds = async () => {
-    try {
-      const res = await fetch('/api/ads/active');
-      if (res.ok) setActiveAds(await res.json());
-    } catch (err) {
-      console.error('Failed to fetch ads', err);
-    }
-  };
   const fileInputRef = useRef<HTMLInputElement>(null);
   const gemini = useRef(new GeminiService());
   const recognitionRef = useRef<any>(null);
@@ -144,7 +220,13 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({
       recognitionRef.current = new SpeechRecognition();
       recognitionRef.current.continuous = false;
       recognitionRef.current.interimResults = false;
-      recognitionRef.current.lang = profile.language === 'Hindi' ? 'hi-IN' : 'en-IN';
+      if (profile.language === 'Kannada' || profile.language === 'kn') {
+        recognitionRef.current.lang = 'kn-IN';
+      } else if (profile.language === 'Hindi' || profile.language === 'hi') {
+        recognitionRef.current.lang = 'hi-IN';
+      } else {
+        recognitionRef.current.lang = 'en-IN';
+      }
 
       recognitionRef.current.onresult = (event: any) => {
         const transcript = event.results[0][0].transcript;
@@ -154,13 +236,35 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({
       };
 
       recognitionRef.current.onerror = (event: any) => {
-        console.error('Speech recognition error', event.error);
+        console.warn('[VOICE] Speech recognition error:', event.error);
         setIsListening(false);
+        const isKn = profile.language === 'Kannada' || profile.language === 'kn';
+        if (event.error === 'language-not-supported' || event.error === 'service-not-allowed') {
+          setVoiceError(
+            isKn
+              ? 'ಈ ಸಾಧನದಲ್ಲಿ ಕನ್ನಡ ಧ್ವನಿ ಇನ್ಪುಟ್ ಲಭ್ಯವಿಲ್ಲ.'
+              : 'Voice input is not supported for this language on this device.'
+          );
+        } else if (event.error === 'not-allowed') {
+          setVoiceError(
+            isKn
+              ? 'ಧ್ವನಿ ರೆಕಾರ್ಡಿಂಗ್ ಅನುಮತಿ ನಿರಾಕರಿಸಲಾಗಿದೆ. ದಯವಿಟ್ಟು ಮೈಕ್ರೊಫೋನ್ ಅನುಮತಿ ನೀಡಿ.'
+              : 'Microphone permission was denied. Please allow microphone access.'
+          );
+        } else if (event.error !== 'no-speech') {
+          setVoiceError(
+            isKn
+              ? 'ಧ್ವನಿ ಗುರುತಿಸುವಲ್ಲಿ ತೊಂದರೆಯಾಗಿದೆ. ದಯವಿಟ್ಟು ಮತ್ತೊಮ್ಮೆ ಪ್ರಯತ್ನಿಸಿ.'
+              : 'Voice recognition encountered an issue. Please try again.'
+          );
+        }
       };
 
       recognitionRef.current.onend = () => {
         setIsListening(false);
       };
+    } else {
+      recognitionRef.current = null;
     }
   }, [profile.language]);
 
@@ -179,14 +283,36 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({
   }, [voiceAssistEnabled]);
 
   const toggleListening = () => {
+    setVoiceError(null);
     if (isListening) {
-      recognitionRef.current?.stop();
+      try {
+        recognitionRef.current?.stop();
+      } catch (e) {
+        // ignore stop error
+      }
+      setIsListening(false);
     } else {
       if (recognitionRef.current) {
-        setIsListening(true);
-        recognitionRef.current.start();
+        try {
+          setIsListening(true);
+          recognitionRef.current.start();
+        } catch (err) {
+          console.warn('[VOICE] Failed to start speech recognition:', err);
+          setIsListening(false);
+          const isKn = profile.language === 'Kannada' || profile.language === 'kn';
+          setVoiceError(
+            isKn
+              ? 'ಈ ಸಾಧನದಲ್ಲಿ ಕನ್ನಡ ಧ್ವನಿ ಇನ್ಪುಟ್ ಲಭ್ಯವಿಲ್ಲ ಅಥವಾ ಆರಂಭಿಸಲು ಸಾಧ್ಯವಾಗಲಿಲ್ಲ.'
+              : 'Voice input is not available on this device or could not be started.'
+          );
+        }
       } else {
-        alert("Speech recognition not supported in your browser.");
+        const isKn = profile.language === 'Kannada' || profile.language === 'kn';
+        setVoiceError(
+          isKn
+            ? 'ಈ ಸಾಧನದಲ್ಲಿ ಕನ್ನಡ ಧ್ವನಿ ಇನ್ಪುಟ್ ಲಭ್ಯವಿಲ್ಲ.'
+            : 'Kannada voice input is not available on this device.'
+        );
       }
     }
   };
@@ -198,114 +324,130 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({
   useEffect(scrollToBottom, [messages]);
 
   const handleSend = async (customInput?: string) => {
+    // Immediate synchronous submission guard to prevent rapid double submission
+    if (isSendingRef.current) return;
+    if (isLoading) return;
+
     const textToSend = customInput || input;
     const currentSelectedImage = selectedImage;
     if (!textToSend.trim() && !currentSelectedImage) return;
-    if (isLoading) return;
 
-    onSearch(textToSend);
+    isSendingRef.current = true;
+    let currentController: AbortController | null = null;
 
-    const userMsgId = Date.now().toString();
-    const currentlyOnline = navigator.onLine;
+    try {
+      onSearch(textToSend);
 
-    const userMessage: ChatMessage = {
-      id: userMsgId,
-      role: 'user',
-      text: textToSend,
-      image: currentSelectedImage || undefined,
-      status: currentlyOnline ? 'synced' : 'pending'
-    };
+      const userMsgId = Date.now().toString();
+      const currentlyOnline = navigator.onLine;
 
-    setMessages(prev => [...prev, userMessage]);
-    setInput('');
-    setSelectedImage(null);
-
-    // 1. Save user action instantly to local IndexedDB (Non-blocking)
-    if (currentlyOnline) {
-      dbPromise
-        .then(db => db.put('chat_messages', {
-          id: userMsgId,
-          role: 'user',
-          text: textToSend,
-          imageUri: currentSelectedImage || undefined,
-          status: 'synced',
-          timestamp: Date.now()
-        }))
-        .catch(e => console.warn('IndexedDB save failed:', e));
-    } else {
-      enqueueOfflineChat(textToSend, currentSelectedImage || undefined)
-        .catch(e => console.warn('Offline enqueue failed:', e));
-    }
-
-    // --- OFFLINE EXECUTION PATH ---
-    if (!currentlyOnline) {
-      setIsLoading(true);
-      setStatusText('Running offline edge AI diagnosis...');
-
-      let localResponseText = "⚠️ You are offline. Saved your message to sync when connection restores.";
-
-      if (currentSelectedImage) {
-        try {
-          const img = document.createElement('img');
-          img.src = currentSelectedImage;
-          await new Promise((resolve, reject) => {
-            img.onload = resolve;
-            img.onerror = reject;
-          });
-
-          const result = await classifyDiseaseOffline(img);
-
-          localResponseText = `[Offline Local AI Diagnosis]\n` +
-            `• Detected Condition: ${result.disease}\n` +
-            `• Confidence: ${result.confidence}%\n\n` +
-            `💡 Immediate Offline Tip: Remove affected leaves and avoid overhead watering. Full diagnosis will re-sync with Gemini when online.`;
-        } catch (e) {
-          console.error('Offline disease scan failed:', e);
-          localResponseText = "⚠️ You are offline. Could not run local ML scan. Message saved for online sync.";
-        }
-      }
-
-      const offlineModelMsgId = (Date.now() + 1).toString();
-      const offlineModelMessage: ChatMessage = {
-        id: offlineModelMsgId,
-        role: 'model',
-        text: localResponseText,
-        isOffline: true,
-        status: 'local_only',
-        sources: []
+      const userMessage: ChatMessage = {
+        id: userMsgId,
+        role: 'user',
+        text: textToSend,
+        image: currentSelectedImage || undefined,
+        status: currentlyOnline ? 'synced' : 'pending'
       };
 
-      try {
-        const db = await dbPromise;
-        await db.put('chat_messages', {
+      setMessages(prev => [...prev, userMessage]);
+      setInput('');
+      setSelectedImage(null);
+
+      // 1. Save user action instantly to local IndexedDB (Non-blocking)
+      if (currentlyOnline) {
+        dbPromise
+          .then(db => db.put('chat_messages', {
+            id: userMsgId,
+            userId: currentUserId,
+            role: 'user',
+            text: textToSend,
+            imageUri: currentSelectedImage || undefined,
+            status: 'synced',
+            timestamp: Date.now()
+          }))
+          .catch(e => console.warn('IndexedDB save failed:', e));
+      } else {
+        enqueueOfflineChat(textToSend, currentSelectedImage || undefined, currentUserId)
+          .catch(e => console.warn('Offline enqueue failed:', e));
+      }
+
+      // --- OFFLINE EXECUTION PATH ---
+      if (!currentlyOnline) {
+        setIsLoading(true);
+        setStatusText('Running offline edge AI diagnosis...');
+
+        let localResponseText = "⚠️ You are offline. Saved your message to sync when connection restores.";
+
+        if (currentSelectedImage) {
+          try {
+            const img = document.createElement('img');
+            img.src = currentSelectedImage;
+            await new Promise((resolve, reject) => {
+              img.onload = resolve;
+              img.onerror = reject;
+            });
+
+            const { classifyDiseaseOffline } = await import('../src/services/localDiseaseScanner');
+            const result = await classifyDiseaseOffline(img);
+
+            localResponseText = `[Offline Local AI Diagnosis]\n` +
+              `• Detected Condition: ${result.disease}\n` +
+              `• Confidence: ${result.confidence}%\n\n` +
+              `💡 Immediate Offline Tip: Remove affected leaves and avoid overhead watering. Full diagnosis will re-sync with Gemini when online.`;
+          } catch (e) {
+            console.error('Offline disease scan failed:', e);
+            localResponseText = "⚠️ You are offline. Could not run local ML scan. Message saved for online sync.";
+          }
+        }
+
+        const offlineModelMsgId = (Date.now() + 1).toString();
+        const offlineModelMessage: ChatMessage = {
           id: offlineModelMsgId,
           role: 'model',
           text: localResponseText,
+          isOffline: true,
           status: 'local_only',
-          timestamp: Date.now() + 1
-        });
-      } catch (e) {
-        console.warn('IndexedDB save failed:', e);
+          sources: []
+        };
+
+        try {
+          const db = await dbPromise;
+          await db.put('chat_messages', {
+            id: offlineModelMsgId,
+            userId: currentUserId,
+            role: 'model',
+            text: localResponseText,
+            status: 'local_only',
+            timestamp: Date.now() + 1
+          });
+        } catch (e) {
+          console.warn('IndexedDB save failed:', e);
+        }
+
+        setMessages(prev => [...prev, offlineModelMessage]);
+        setIsLoading(false);
+        return;
       }
 
-      setMessages(prev => [...prev, offlineModelMessage]);
-      setIsLoading(false);
-      return;
-    }
+      // --- ONLINE EXECUTION PATH ---
+      setIsLoading(true);
+      setStatusText('Krutha is thinking...');
 
-    // --- ONLINE EXECUTION PATH ---
-    setIsLoading(true);
-    setStatusText('Krutha is thinking...');
+      // Abort any prior in-flight request before launching a new one
+      if (abortControllerRef.current) {
+        abortControllerRef.current.abort();
+      }
+      currentController = new AbortController();
+      abortControllerRef.current = currentController;
 
-    // Save search history
-    const updatedSearches = Array.from(new Set([textToSend, ...(profile.lastSearches || [])])).slice(0, 5);
-    fetch('/api/profile', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ...profile, lastSearches: updatedSearches })
-    }).catch(() => {});
+      // Save search history
+      const updatedSearches = Array.from(new Set([textToSend, ...(profile.lastSearches || [])])).slice(0, 5);
+      fetch('/api/profile', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...profile, lastSearches: updatedSearches })
+      }).catch(() => {});
 
-    try {
       const isVoice = !!customInput?.startsWith("[VOICE]") || isListening;
       const cleanInput = isVoice ? textToSend.replace("[VOICE]", "").trim() : textToSend;
 
@@ -324,6 +466,7 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({
 
       const response = await fetch('/api/ai/chat', {
         method: 'POST',
+        signal: currentController.signal,
         headers: {
           'Content-Type': 'application/json',
           'Accept': 'application/json'
@@ -338,11 +481,21 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({
         })
       });
 
+      // Prevent an older or aborted request from mutating state if superseded
+      if (currentController.signal.aborted || abortControllerRef.current !== currentController) {
+        return;
+      }
+
       const data = await response.json().catch(() => null);
 
       if (!response.ok || !data || data.success === false) {
         const errorMsg = data?.error || 'AI service temporarily unavailable';
         throw new Error(errorMsg);
+      }
+
+      // Check again after json parsing in case request was aborted during parsing
+      if (currentController.signal.aborted || abortControllerRef.current !== currentController) {
+        return;
       }
 
       let responseText = data.text || '';
@@ -352,7 +505,6 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({
       let videoUrl: string | undefined;
       let pdfUrl: string | undefined;
       let moreInfo: string | undefined;
-      let videoPrompt: string | undefined;
 
       const videoMatch = responseText.match(/\[VIDEO_GUIDE:\s*(https?:\/\/[^\s\]]+)\]/i);
       if (videoMatch) {
@@ -372,11 +524,8 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({
         responseText = responseText.replace(/\[MORE_INFO:\s*[^\]]+\]/i, '').trim();
       }
 
-      const promptMatch = responseText.match(/\[VIDEO_PROMPT:\s*([^\]]+)\]/i);
-      if (promptMatch) {
-        videoPrompt = promptMatch[1];
-        responseText = responseText.replace(/\[VIDEO_PROMPT:\s*[^\]]+\]/i, '').trim();
-      }
+      // Strip obsolete video prompt tags if any so they never leak into user-facing text
+      responseText = responseText.replace(/\[VIDEO_PROMPT:\s*[^\]]+\]/gi, '').trim();
 
       const newModelMessage: ChatMessage = {
         id: modelMessageId,
@@ -385,7 +534,6 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({
         videoUrl,
         pdfUrl,
         moreInfo,
-        videoPrompt,
         status: 'synced',
         sources: []
       };
@@ -396,6 +544,7 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({
       dbPromise
         .then(db => db.put('chat_messages', {
           id: modelMessageId,
+          userId: currentUserId,
           role: 'model',
           text: responseText,
           status: 'synced',
@@ -407,9 +556,17 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({
         handleSpeak(responseText);
       }
     } catch (err: any) {
+      // Distinguish AbortError from genuine network/server failures
+      const isAbort = err?.name === 'AbortError' || currentController.signal.aborted;
+      if (isAbort) {
+        console.log('[GURU CHAT] Request was aborted cleanly. Suppressing error UI.');
+        return;
+      }
+
       console.error('Guru Chat Error:', err);
       const errorId = (Date.now() + 1).toString();
-      const displayError = err?.message || 'AI service temporarily unavailable';
+      const isKn = profile.language === 'Kannada' || profile.language === 'kn';
+      const displayError = sanitizeChatErrorMessage(err?.message, isKn);
 
       setMessages(prev => [...prev, {
         id: errorId,
@@ -418,7 +575,13 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({
         sources: []
       }]);
     } finally {
-      setIsLoading(false);
+      // Ensure finally cleanup clears the controller reference and loading state
+      // ONLY for the currently active request so a superseded request does not clear a newer request's loading state
+      if (abortControllerRef.current === currentController) {
+        abortControllerRef.current = null;
+        setIsLoading(false);
+      }
+      isSendingRef.current = false;
     }
   };
 
@@ -455,33 +618,6 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({
         </motion.div>
       )}
 
-      {/* Top Ad Banner */}
-      {activeAds.filter(ad => ad.position === 'top').map(ad => (
-        <motion.a
-          key={ad.id}
-          href={ad.linkUrl}
-          target="_blank"
-          rel="noopener noreferrer"
-          initial={{ opacity: 0, y: -10 }}
-          animate={{ opacity: 1, y: 0 }}
-          className="mb-6 block w-full h-1/4 min-h-[160px] max-h-[240px] rounded-[32px] overflow-hidden shadow-2xl border border-stone-100 relative group bg-stone-100"
-        >
-          <img 
-            src={ad.imageUrl} 
-            className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-110" 
-            alt={ad.title}
-          />
-          <div className="absolute inset-0 bg-linear-to-t from-black/80 via-black/20 to-transparent flex items-end p-8">
-            <div className="space-y-1">
-              <span className="text-white font-black text-2xl drop-shadow-2xl">
-                {ad.title}
-              </span>
-              <p className="text-white/90 text-xs font-black uppercase tracking-[0.2em]">Sponsored Feature</p>
-            </div>
-          </div>
-        </motion.a>
-      ))}
-
       <div className="flex-1 overflow-y-auto space-y-6 pr-2 mb-4 scrollbar-hide perspective-1000 scroll-smooth pb-8">
         <AnimatePresence mode="popLayout">
           {messages.length === 0 && (
@@ -492,23 +628,25 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({
             >
               
               <div className="space-y-2">
-                <h2 className="text-4xl font-black text-stone-800 dark:text-stone-100 tracking-tight">Krutha: Your AI Guru</h2>
-                <p className="max-w-md mx-auto text-stone-500 dark:text-stone-400 font-medium">Get real-time Mandi rates and expert crop advice.</p>
+                <h2 className="text-4xl font-black text-stone-800 dark:text-stone-100 tracking-tight">
+                  {isKannada ? 'ಕೃತಾ: ನಿಮ್ಮ ಕೃಷಿ ಗುರು' : 'Krutha: Your AI Guru'}
+                </h2>
+                <p className="max-w-md mx-auto text-stone-500 dark:text-stone-400 font-medium">
+                  {isKannada 
+                    ? 'ನೈಜ ಸಮಯದ ಎಪಿಎಂಸಿ ಮಾರುಕಟ್ಟೆ ದರಗಳು ಮತ್ತು ನಿಖರ ಕೃಷಿ ಸಲಹೆ ಪಡೆಯಿರಿ.' 
+                    : 'Get real-time Mandi rates and expert crop advice.'}
+                </p>
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4 w-full max-w-2xl px-4">
-                {[
-                  "Today's APMC rate for Wheat in MP?",
-                  "Cotton Mandi price in Rajkot?",
-                  "Best ratio for NPK in Sugarcane?",
-                  "How to apply Urea safely?"
-                ].map((q, i) => (
+                {starterPrompts.map((q, i) => (
                   <motion.button 
                     key={i} 
-                    whileHover={{ scale: 1.02, x: 5 }}
-                    whileTap={{ scale: 0.98 }}
+                    whileHover={{ scale: 1.02, x: 4 }}
+                    whileTap={{ scale: 0.97 }}
+                    disabled={isLoading}
                     onClick={() => handleSend(q)} 
-                    className="p-5 text-left bg-white dark:bg-stone-900 border-b-4 border-r-4 border-stone-200 dark:border-stone-800 rounded-2xl hover:border-green-500 hover:text-green-800 dark:hover:border-green-500 dark:hover:text-green-300 transition-all font-bold text-stone-600 dark:text-stone-300 shadow-sm"
+                    className="p-5 text-left bg-white dark:bg-stone-900 border-b-4 border-r-4 border-stone-200 dark:border-stone-800 rounded-2xl hover:border-green-500 hover:text-green-800 dark:hover:border-green-500 dark:hover:text-green-300 active:bg-green-50 dark:active:bg-stone-800 active:border-green-600 transition-all font-bold text-stone-600 dark:text-stone-300 shadow-sm min-h-[44px] cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed select-none"
                   >
                     {q}
                   </motion.button>
@@ -521,8 +659,8 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({
             <React.Fragment key={m.id}>
               <ChatBubble 
                 message={m}
+                isKannada={isKannada}
                 onSpeak={handleSpeak}
-                onVideoGen={handleVideoGeneration}
                 onMoreInfo={handleSend}
                 onCheckNearbyPrice={(fert) => {
                   if (setActiveTab) {
@@ -532,48 +670,6 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({
                 }}
                 getYouTubeEmbedUrl={getYouTubeEmbedUrl}
               />
-
-              {/* Inject Chat Ad after every 3 messages if available */}
-              {index > 0 && index % 3 === 0 && activeAds.filter(ad => ad.position === 'chat').length > 0 && (
-                (() => {
-                  const chatAds = activeAds.filter(ad => ad.position === 'chat');
-                  const adIndex = Math.floor(index / 3) % chatAds.length;
-                  const ad = chatAds[adIndex];
-                  return (
-                    <motion.a
-                      key={`ad-${ad.id}-${index}`}
-                      href={ad.linkUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      initial={{ opacity: 0, scale: 0.95 }}
-                      animate={{ opacity: 1, scale: 1 }}
-                      className="mx-auto w-full max-w-lg p-6 bg-white border border-stone-100 rounded-[32px] shadow-xl flex flex-col gap-4 group hover:border-green-500 transition-all"
-                    >
-                      <div className="relative h-48 w-full overflow-hidden rounded-2xl shadow-inner bg-stone-100">
-                        <img 
-                          src={ad.imageUrl} 
-                          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500" 
-                          alt={ad.title}
-                        />
-                        <div className="absolute top-3 left-3">
-                          <span className="px-3 py-1 bg-black/60 backdrop-blur-md text-white text-[10px] font-black uppercase tracking-widest rounded-full">
-                            Sponsored
-                          </span>
-                        </div>
-                      </div>
-                      <div className="flex items-center justify-between">
-                        <div>
-                          <h4 className="text-lg font-black text-stone-900">{ad.title}</h4>
-                          <p className="text-sm text-stone-500 font-medium">Recommended for you</p>
-                        </div>
-                        <div className="px-4 py-2 bg-green-700 text-white rounded-xl font-bold text-sm shadow-lg group-hover:bg-green-800 transition-colors">
-                          View Offer
-                        </div>
-                      </div>
-                    </motion.a>
-                  );
-                })()
-              )}
             </React.Fragment>
           ))}
         </AnimatePresence>
@@ -593,40 +689,71 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({
         <div ref={chatEndRef} className="h-4" />
       </div>
 
-      {/* Bottom Ad Banner */}
-      {activeAds.filter(ad => ad.position === 'bottom').map(ad => (
-        <motion.a
-          key={ad.id}
-          href={ad.linkUrl}
-          target="_blank"
-          rel="noopener noreferrer"
-          initial={{ opacity: 0, y: 10 }}
-          animate={{ opacity: 1, y: 0 }}
-          className="mb-4 block w-full h-20 rounded-2xl overflow-hidden shadow-lg border border-stone-100 relative group bg-stone-100"
-        >
-          <img 
-            src={ad.imageUrl} 
-            className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-110" 
-            alt={ad.title}
-          />
-          <div className="absolute inset-0 bg-linear-to-t from-black/60 to-transparent flex items-center px-6">
-            <span className="text-white font-bold text-sm">
-              {ad.title}
-            </span>
-          </div>
-        </motion.a>
-      ))}
-
       {/* Bottom Navigation tabs rendered ABOVE the search bar to prevent overlapping */}
       <div className="w-full pb-3 pt-2 shrink-0">
         <BottomNavigation 
           activeTab={activeTab} 
           setActiveTab={setActiveTab} 
           onChatReset={onChatReset} 
+          isKannada={isKannada}
         />
       </div>
 
       <div className="relative mt-auto pt-1">
+        <AnimatePresence>
+          {voiceError && (
+            <motion.div
+              id="chat-voice-error"
+              role="alert"
+              aria-live="assertive"
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: 8 }}
+              className="mb-2 p-3 bg-amber-50 dark:bg-amber-950/60 border border-amber-200 dark:border-amber-800 rounded-2xl flex items-center justify-between text-xs text-amber-900 dark:text-amber-200 shadow-xs"
+            >
+              <div className="flex items-center gap-2">
+                <span className="w-2 h-2 rounded-full bg-amber-500 shrink-0" />
+                <span className="font-semibold">{voiceError}</span>
+              </div>
+              <button
+                type="button"
+                id="btn-dismiss-voice-error"
+                onClick={() => setVoiceError(null)}
+                className="ml-2 text-amber-700 hover:text-amber-900 dark:text-amber-400 dark:hover:text-amber-200 font-bold px-2 py-0.5 rounded-lg cursor-pointer min-h-[44px] min-w-[44px] flex items-center justify-center"
+                aria-label={profile.language === 'Kannada' ? 'ದೋಷ ಸಂದೇಶ ಮುಚ್ಚಿ' : 'Dismiss error'}
+                title="Dismiss"
+              >
+                ✕
+              </button>
+            </motion.div>
+          )}
+          {imageError && (
+            <motion.div
+              id="chat-image-error"
+              role="alert"
+              aria-live="assertive"
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: 8 }}
+              className="mb-2 p-3 bg-amber-50 dark:bg-amber-950/60 border border-amber-200 dark:border-amber-800 rounded-2xl flex items-center justify-between text-xs text-amber-900 dark:text-amber-200 shadow-xs"
+            >
+              <div className="flex items-center gap-2">
+                <span className="w-2 h-2 rounded-full bg-amber-500 shrink-0" />
+                <span className="font-semibold">{imageError}</span>
+              </div>
+              <button
+                type="button"
+                id="btn-dismiss-image-error"
+                onClick={() => setImageError(null)}
+                className="ml-2 text-amber-700 hover:text-amber-900 dark:text-amber-400 dark:hover:text-amber-200 font-bold px-2 py-0.5 rounded-lg cursor-pointer min-h-[44px] min-w-[44px] flex items-center justify-center"
+                aria-label={profile.language === 'Kannada' ? 'ದೋಷ ಸಂದೇಶ ಮುಚ್ಚಿ' : 'Dismiss error'}
+                title="Dismiss"
+              >
+                ✕
+              </button>
+            </motion.div>
+          )}
+        </AnimatePresence>
         <motion.div 
           layout
           className="bg-white dark:bg-stone-900 p-2 rounded-[24px] sm:rounded-[32px] shadow-2xl border border-stone-200 dark:border-stone-800 relative overflow-hidden"
@@ -641,10 +768,25 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({
                   try {
                     const compressedBase64 = await compressImage(file, 1080, 0.8);
                     setSelectedImage(compressedBase64);
+                    setImageError(null);
                   } catch (err) {
-                    console.error('Image compression failed, falling back to direct read:', err);
+                    console.error('Image compression failed, inspecting fallback size:', err);
+                    if (file.size > MAX_IMAGE_FALLBACK_BYTES) {
+                      const isKn = profile.language === 'Kannada' || profile.language === 'kn';
+                      const errMsg = isKn
+                        ? 'ಚಿತ್ರದ ಗಾತ್ರ ತುಂಬಾ ದೊಡ್ಡದಾಗಿದೆ (ಗರಿಷ್ಠ 5MB). ದಯವಿಟ್ಟು ಚಿಕ್ಕ ಫೋಟೋ ಆಯ್ಕೆಮಾಡಿ.'
+                        : 'Image is too large (maximum 5MB for uncompressed photos). Please choose a smaller photo or compress it.';
+                      setImageError(errMsg);
+                      if (fileInputRef.current) {
+                        fileInputRef.current.value = '';
+                      }
+                      return;
+                    }
                     const reader = new FileReader();
-                    reader.onloadend = () => setSelectedImage(reader.result as string);
+                    reader.onloadend = () => {
+                      setSelectedImage(reader.result as string);
+                      setImageError(null);
+                    };
                     reader.readAsDataURL(file);
                   }
                 }
@@ -690,7 +832,7 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
                 onKeyDown={(e) => e.key === 'Enter' && handleSend()}
-                placeholder="Ask your agricultural guru..."
+                placeholder={isKannada ? "ನಿಮ್ಮ ಕೃಷಿ ಪ್ರಶ್ನೆಯನ್ನು ಕೇಳಿ..." : "Ask your agricultural guru..."}
                 className="w-full bg-transparent p-3 sm:p-4 outline-none text-stone-800 dark:text-stone-100 placeholder:text-stone-400 font-bold text-sm sm:text-base md:text-lg"
               />
             </div>
@@ -705,41 +847,6 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({
           </div>
         </motion.div>
       </div>
-      {/* Video Generation UI Overlay */}
-      <AnimatePresence>
-        {generatingVideo && (
-          <motion.div 
-            initial={{ opacity: 0, scale: 0.9 }}
-            animate={{ opacity: 1, scale: 1 }}
-            exit={{ opacity: 0, scale: 0.9 }}
-            className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-stone-900/90 backdrop-blur-md"
-          >
-            <div className="bg-white rounded-[40px] p-8 max-w-sm w-full text-center space-y-6 shadow-2xl">
-              <div className="w-20 h-20 bg-green-100 rounded-full flex items-center justify-center mx-auto">
-                <VideoCameraIcon className="w-10 h-10 text-green-600 animate-pulse" />
-              </div>
-              <div>
-                <h3 className="text-2xl font-black text-stone-900">Generating AI Video...</h3>
-                <p className="text-stone-500 font-medium mt-2">Visualizing the steps with realistic AI animation.</p>
-              </div>
-              <div className="w-full h-2 bg-stone-100 rounded-full overflow-hidden">
-                <motion.div 
-                  initial={{ width: 0 }}
-                  animate={{ width: "100%" }}
-                  transition={{ duration: 5, ease: "linear" }}
-                  className="h-full bg-green-600"
-                />
-              </div>
-              <button 
-                onClick={() => setGeneratingVideo(false)}
-                className="w-full py-4 bg-stone-900 text-white rounded-2xl font-black uppercase tracking-widest text-xs"
-              >
-                Cancel Generation
-              </button>
-            </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
     </div>
   );
 };

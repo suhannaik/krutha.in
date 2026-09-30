@@ -6,14 +6,20 @@ import { signInWithPopup } from 'firebase/auth';
 
 interface LoginProps {
   onLogin: (user: User) => void;
+  isKannada?: boolean;
 }
 
-export const Login: React.FC<LoginProps> = ({ onLogin }) => {
-  const [error, setError] = useState('');
+interface FarmerAuthError {
+  kannada: string;
+  english: string;
+}
+
+export const Login: React.FC<LoginProps> = ({ onLogin, isKannada }) => {
+  const [authError, setAuthError] = useState<FarmerAuthError | null>(null);
   const [isLoading, setIsLoading] = useState(false);
 
   const handleGoogleLogin = () => {
-    setError('');
+    setAuthError(null);
     setIsLoading(true);
     
     console.log('[AUTH] Starting Google Login Popup...');
@@ -48,78 +54,52 @@ export const Login: React.FC<LoginProps> = ({ onLogin }) => {
             const user = JSON.parse(text);
             onLogin(user);
           } catch (parseErr) {
-            console.error('Failed to parse sync response:', text.substring(0, 100));
-            setError('Server returned invalid data during sync. Please try again.');
+            console.error('[AUTH] Failed to parse sync response:', parseErr);
+            setAuthError({
+              kannada: 'ಸರ್ವರ್‌ನಿಂದ ಅಮಾನ್ಯ ಪ್ರತಿಕ್ರಿಯೆ ಬಂದಿದೆ. ದಯವಿಟ್ಟು ಮತ್ತೊಮ್ಮೆ ಪ್ರಯತ್ನಿಸಿ.',
+              english: 'Server returned an invalid response during sign-in. Please try again.'
+            });
             setIsLoading(false);
           }
         } else {
-          const errorText = await syncRes.text();
-          console.error('Sync failed with status:', syncRes.status, errorText);
-          setError(`Backend Sync Failed (${syncRes.status}): ${errorText.substring(0, 50)}`);
+          console.error('[AUTH] Sync failed with status:', syncRes.status);
+          setAuthError({
+            kannada: 'ಸರ್ವರ್ ಸಂಪರ್ಕದಲ್ಲಿ ತಾತ್ಕಾಲಿಕ ಅಡಚಣೆಯಾಗಿದೆ. ದಯವಿಟ್ಟು ಸ್ವಲ್ಪ ಸಮಯದ ನಂತರ ಪ್ರಯತ್ನಿಸಿ.',
+            english: 'Unable to complete sign-in at this moment. Please try again in a few moments.'
+          });
           setIsLoading(false);
         }
       })
       .catch((err: any) => {
-        console.error('Firebase Auth Error Detail:', err);
+        // Technical error logged to browser console for telemetry/debugging
+        console.error('[AUTH] Firebase Auth Error:', err);
         setIsLoading(false);
         
-        let msg = err.message || 'Failed to start Google login';
-        const errorCode = err.code || '';
+        const errorCode = err?.code || '';
+        const msg = (err?.message || '').toLowerCase();
         
-        if (errorCode === 'auth/unauthorized-domain' || msg.includes('unauthorized-domain') || msg.includes('unauthorized_client')) {
-          msg = `Firebase Unauthorized Domain Error\n\n` +
-                `This happens because your Firebase App has not registered this website's domain yet.\n\n` +
-                `👉 TO SOLVE THIS IN 2 MINUTES:\n\n` +
-                `Step 1: Go to your Firebase Console:\n` +
-                `https://console.firebase.google.com/project/krutha-51338/authentication/providers\n\n` +
-                `Step 2: Scroll to "Authorized domains".\n\n` +
-                `Step 3: Click "Add domain" and add the following domains:\n` +
-                `• krutha.in\n` +
-                `• www.krutha.in\n` +
-                `• ${window.location.hostname}\n\n` +
-                `Step 4: Go to Google Cloud Console Credentials:\n` +
-                `https://console.cloud.google.com/apis/credentials?project=krutha-51338\n\n` +
-                `Step 5: Edit your "OAuth 2.0 Client ID" and add these domains under "Authorized JavaScript origins":\n` +
-                `• https://krutha.in\n` +
-                `• https://www.krutha.in\n` +
-                `• https://${window.location.hostname}`;
-        } else if (errorCode === 'auth/operation-not-allowed' || msg.includes('operation-not-allowed') || msg.includes('configuration-not-found') || msg.includes('provider-disabled')) {
-          msg = `Firebase Google Sign-In Provider Disabled\n\n` +
-                `This happens because Google Sign-In is not enabled as a Provider in your Firebase Authentication settings.\n\n` +
-                `👉 TO SOLVE THIS IN 1 MINUTE:\n\n` +
-                `Step 1: Go to your Firebase Console:\n` +
-                `https://console.firebase.google.com/project/krutha-51338/authentication/providers\n\n` +
-                `Step 2: Click the "Add new provider" button.\n\n` +
-                `Step 3: Select "Google" from the list.\n\n` +
-                `Step 4: Enable the switch (toggle "Enable"), select your "Project support email" from the dropdown, and click "Save".\n\n` +
-                `Step 5: Refresh this page and try signing in again!`;
-        } else if (errorCode === 'auth/popup-blocked' || msg.includes('popup-blocked') || msg.includes('popup_blocked')) {
-          msg = `Browser Popup Blocked\n\n` +
-                `Your browser has blocked the login popup window.\n\n` +
-                `👉 TO SOLVE THIS:\n` +
-                `Click the lock/settings icon in your browser address bar and enable "Popups and redirects" for this website, then try clicking the login button again.`;
-        } else if (msg.includes('popup_closed_by_user') || errorCode === 'auth/popup-closed-by-user') {
-          msg = 'Login popup was closed before completion. Please try again and complete the login in the popup window.';
-        } else if (errorCode?.includes('invalid-api-key') || msg.includes('invalid-api-key') || errorCode?.includes('internal-error') || msg.includes('internal-error') || msg.includes('API key')) {
-          msg = `Google Cloud Billing Suspension Recovery Guide\n\n` +
-                `This happens because Google Cloud has not refreshed your API Credentials yet after updating billing status.\n\n` +
-                `👉 TO SOLVE THIS IN 2 MINUTES:\n\n` +
-                `Step 1: Restart your API Key in GCP Panel:\n` +
-                `• Go to your Google Cloud Console Credentials:\n` +
-                `  https://console.cloud.google.com/apis/credentials?project=krutha-51338\n` +
-                `• Click on your Web Key / Browser Key under "API Keys" and click "SAVE".\n\n` +
-                `Step 2: Restart the Identity Toolkit API in Google Cloud Library.\n\n` +
-                `Step 3: Make sure Firebase Console shows Blaze Plan active.`;
-        } else if (msg.includes('Failed to fetch') || msg.includes('network error')) {
-          msg = `Network Error (Failed to fetch). This usually means the browser blocked the request or authentication cookies inside an iframe.`;
+        if (errorCode === 'auth/popup-blocked' || msg.includes('popup-blocked') || msg.includes('popup_blocked')) {
+          setAuthError({
+            kannada: 'ನಿಮ್ಮ ಬ್ರೌಸರ್‌ನಲ್ಲಿ ಲಾಗಿನ್ ವಿಂಡೋ ನಿರ್ಬಂಧಿಸಲಾಗಿದೆ. ದಯವಿಟ್ಟು ಪಾಪ್-ಅಪ್ ಅನುಮತಿಸಿ ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.',
+            english: 'Login popup was blocked by your browser. Please allow popups for this site and try again.'
+          });
+        } else if (errorCode === 'auth/popup-closed-by-user' || msg.includes('popup_closed_by_user') || msg.includes('popup-closed-by-user')) {
+          setAuthError({
+            kannada: 'ಲಾಗಿನ್ ಪ್ರಕ್ರಿಯೆ ಪೂರ್ಣಗೊಳ್ಳುವ ಮುನ್ನ ರದ್ದುಗೊಳಿಸಲಾಗಿದೆ. ದಯವಿಟ್ಟು ಮತ್ತೊಮ್ಮೆ ಪ್ರಯತ್ನಿಸಿ.',
+            english: 'Sign-in window was closed before completion. Please try again.'
+          });
+        } else if (errorCode === 'auth/network-request-failed' || msg.includes('network') || msg.includes('failed to fetch')) {
+          setAuthError({
+            kannada: 'ಇಂಟರ್ನೆಟ್ ಅಥವಾ ನೆಟ್‌ವರ್ಕ್ ಸಂಪರ್ಕದಲ್ಲಿ ತೊಂದರೆಯಾಗಿದೆ. ದಯವಿಟ್ಟು ನಿಮ್ಮ ಸಂಪರ್ಕ ಪರಿಶೀಲಿಸಿ ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.',
+            english: 'Network connection issue. Please check your internet connection and try again.'
+          });
+        } else {
+          // Farmer-safe generic failure: hides all GCP/Firebase URLs, API keys, and stack traces
+          setAuthError({
+            kannada: 'ದೃಢೀಕರಣ ಸೇವೆ ತಾತ್ಕಾಲಿಕವಾಗಿ ಲಭ್ಯವಿಲ್ಲ. ದಯವಿಟ್ಟು ಸ್ವಲ್ಪ ಸಮಯದ ನಂತರ ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.',
+            english: 'Authentication service is temporarily unavailable. Please try again in a few moments.'
+          });
         }
-
-        msg += `\n\n--- DEBUGGING DETAILS ---\n` +
-               `• Error Code: ${errorCode || 'N/A'}\n` +
-               `• Error Details: ${err.message || err.toString()}\n` +
-               `• Current Hostname: ${window.location.hostname}`;
-
-        setError(msg);
       });
   };
 
@@ -169,11 +149,25 @@ export const Login: React.FC<LoginProps> = ({ onLogin }) => {
           </p>
         </div>
 
-        {error && (
-          <div className="mt-4 p-5 bg-red-50 rounded-2xl border border-red-100 flex flex-col gap-4 max-h-[400px] overflow-y-auto">
-            <div className="text-left text-red-700 text-xs font-semibold leading-relaxed whitespace-pre-wrap">
-              {error}
+        {authError && (
+          <div className="mt-4 p-4 bg-amber-50 dark:bg-amber-950/40 rounded-2xl border border-amber-200 dark:border-amber-800 text-left space-y-2 shadow-xs">
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-2 text-amber-900 dark:text-amber-200 font-bold text-xs">
+                <span className="w-2 h-2 rounded-full bg-amber-500 shrink-0" />
+                <span>{authError.kannada}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAuthError(null)}
+                className="text-amber-700 hover:text-amber-900 dark:text-amber-400 dark:hover:text-amber-200 text-xs font-bold px-1.5 py-0.5 rounded cursor-pointer shrink-0"
+                title="Dismiss"
+              >
+                ✕
+              </button>
             </div>
+            <p className="text-[11px] text-stone-600 dark:text-stone-400 pl-4 leading-relaxed font-medium">
+              {authError.english}
+            </p>
           </div>
         )}
       </div>

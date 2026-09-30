@@ -12,8 +12,8 @@ import {
 
 interface ChatBubbleProps {
   message: ChatMessage;
+  isKannada?: boolean;
   onSpeak?: (text: string) => void;
-  onVideoGen?: (prompt: string) => void;
   onMoreInfo?: (prompt: string) => void;
   onCheckNearbyPrice?: (fertilizerName: string) => void;
   getYouTubeEmbedUrl?: (url: string) => string | null;
@@ -21,8 +21,8 @@ interface ChatBubbleProps {
 
 export const ChatBubble = React.memo(function ChatBubble({
   message,
+  isKannada = false,
   onSpeak,
-  onVideoGen,
   onMoreInfo,
   onCheckNearbyPrice,
   getYouTubeEmbedUrl
@@ -106,9 +106,9 @@ export const ChatBubble = React.memo(function ChatBubble({
                     onMoreInfo(`Check local Mandi and fertilizer dealer rates for ${suggestedFertilizer}`);
                   }
                 }}
-                className="p-2.5 sm:p-3 bg-emerald-50 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-200 rounded-xl sm:rounded-2xl hover:bg-emerald-100 dark:hover:bg-emerald-900/60 transition-all flex items-center gap-2 text-xs font-black uppercase tracking-wider border border-emerald-200 dark:border-emerald-800 cursor-pointer shadow-xs active:scale-95"
+                className="min-h-[44px] px-3 py-2.5 sm:py-3 bg-emerald-50 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-200 rounded-xl sm:rounded-2xl hover:bg-emerald-100 dark:hover:bg-emerald-900/60 transition-all flex items-center gap-2 text-xs font-black uppercase tracking-wider border border-emerald-200 dark:border-emerald-800 cursor-pointer shadow-xs active:scale-95 active:bg-emerald-200 dark:active:bg-emerald-800/80"
               >
-                <span>🛒 Check Nearby Dealer Rates ({suggestedFertilizer})</span>
+                <span>{isKannada ? `🛒 ಹತ್ತಿರದ ಡೀಲರ್ ದರ ಪರಿಶೀಲಿಸಿ (${suggestedFertilizer})` : `🛒 Check Nearby Dealer Rates (${suggestedFertilizer})`}</span>
               </button>
             )}
 
@@ -116,9 +116,9 @@ export const ChatBubble = React.memo(function ChatBubble({
               <button 
                 id={`btn-voice-${message.id}`}
                 onClick={() => onSpeak(message.text)}
-                className="p-2.5 sm:p-3 bg-green-50 text-green-700 dark:bg-green-950/40 dark:text-green-300 rounded-xl sm:rounded-2xl hover:bg-green-100 dark:hover:bg-green-950/60 transition-all flex items-center gap-2 text-[10px] sm:text-xs font-black uppercase tracking-wider border border-green-100 dark:border-green-900/40 cursor-pointer"
+                className="min-h-[44px] px-3 py-2.5 sm:py-3 bg-green-50 text-green-700 dark:bg-green-950/40 dark:text-green-300 rounded-xl sm:rounded-2xl hover:bg-green-100 dark:hover:bg-green-950/60 transition-all flex items-center gap-2 text-[10px] sm:text-xs font-black uppercase tracking-wider border border-green-100 dark:border-green-900/40 cursor-pointer shadow-xs active:scale-95 active:bg-green-200 dark:active:bg-green-800/80"
               >
-                <SpeakerWaveIcon className="w-4 h-4 sm:w-5 sm:h-5" /> Repeat Voice
+                <SpeakerWaveIcon className="w-4 h-4 sm:w-5 sm:h-5" /> {isKannada ? 'ಮತ್ತೊಮ್ಮೆ ಧ್ವನಿ ಕೇಳಿ' : 'Repeat Voice'}
               </button>
             )}
 
@@ -126,19 +126,9 @@ export const ChatBubble = React.memo(function ChatBubble({
               <button 
                 id={`btn-pdf-${message.id}`}
                 onClick={() => window.open(`https://www.google.com/search?q=${encodeURIComponent(message.pdfUrl! + ' agricultural guide pdf')}`, '_blank')}
-                className="p-2.5 sm:p-3 bg-blue-50 text-blue-700 dark:bg-blue-950/40 dark:text-blue-300 rounded-xl sm:rounded-2xl hover:bg-blue-100 dark:hover:bg-blue-950/60 transition-all flex items-center gap-2 text-[10px] sm:text-xs font-black uppercase tracking-wider border border-blue-100 dark:border-blue-900/40 cursor-pointer"
+                className="min-h-[44px] px-3 py-2.5 sm:py-3 bg-blue-50 text-blue-700 dark:bg-blue-950/40 dark:text-blue-300 rounded-xl sm:rounded-2xl hover:bg-blue-100 dark:hover:bg-blue-950/60 transition-all flex items-center gap-2 text-[10px] sm:text-xs font-black uppercase tracking-wider border border-blue-100 dark:border-blue-900/40 cursor-pointer shadow-xs active:scale-95 active:bg-blue-200 dark:active:bg-blue-800/80"
               >
-                <CheckBadgeIcon className="w-4 h-4 sm:w-5 sm:h-5" /> 📄 PDF Guide: {message.pdfUrl}
-              </button>
-            )}
-
-            {message.videoPrompt && onVideoGen && (
-              <button 
-                id={`btn-video-gen-${message.id}`}
-                onClick={() => onVideoGen(message.videoPrompt!)}
-                className="p-2.5 sm:p-3 bg-red-50 text-red-700 dark:bg-red-950/40 dark:text-red-300 rounded-xl sm:rounded-2xl hover:bg-red-100 dark:hover:bg-red-950/60 transition-all flex items-center gap-2 text-[10px] sm:text-xs font-black uppercase tracking-wider border border-red-100 dark:border-red-900/40 cursor-pointer"
-              >
-                <VideoCameraIcon className="w-4 h-4 sm:w-5 sm:h-5" /> 🎥 Video Guide
+                <CheckBadgeIcon className="w-4 h-4 sm:w-5 sm:h-5" /> {isKannada ? `📄 PDF ಮಾರ್ಗದರ್ಶಿ: ${message.pdfUrl}` : `📄 PDF Guide: ${message.pdfUrl}`}
               </button>
             )}
 
@@ -146,9 +136,9 @@ export const ChatBubble = React.memo(function ChatBubble({
               <button 
                 id={`btn-more-info-${message.id}`}
                 onClick={() => onMoreInfo(`More information about ${message.moreInfo}`)}
-                className="p-2.5 sm:p-3 bg-orange-50 text-orange-700 dark:bg-orange-950/40 dark:text-orange-300 rounded-xl sm:rounded-2xl hover:bg-orange-100 dark:hover:bg-orange-950/60 transition-all flex items-center gap-2 text-[10px] sm:text-xs font-black uppercase tracking-wider border border-orange-100 dark:border-orange-900/40 cursor-pointer"
+                className="min-h-[44px] px-3 py-2.5 sm:py-3 bg-orange-50 text-orange-700 dark:bg-orange-950/40 dark:text-orange-300 rounded-xl sm:rounded-2xl hover:bg-orange-100 dark:hover:bg-orange-950/60 transition-all flex items-center gap-2 text-[10px] sm:text-xs font-black uppercase tracking-wider border border-orange-100 dark:border-orange-900/40 cursor-pointer shadow-xs active:scale-95 active:bg-orange-200 dark:active:bg-orange-800/80"
               >
-                <SparklesIcon className="w-4 h-4 sm:w-5 sm:h-5" /> ℹ️ More Info
+                <SparklesIcon className="w-4 h-4 sm:w-5 sm:h-5" /> {isKannada ? 'ℹ️ ಹೆಚ್ಚಿನ ಮಾಹಿತಿ' : 'ℹ️ More Info'}
               </button>
             )}
           </div>

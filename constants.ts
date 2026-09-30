@@ -18,6 +18,7 @@ export const SOIL_TYPES = [
 ];
 
 export const POPULAR_CROPS = [
+  'Arecanut', 'Coffee', 'Black Pepper', 'Coconut', 'Cardamom', 'Ginger',
   'Rice (Paddy)', 'Wheat', 'Maize (Corn)', 'Cotton', 'Sugarcane', 
   'Groundnut', 'Soybean', 'Pulses', 'Mustard', 'Jowar', 'Bajra'
 ];

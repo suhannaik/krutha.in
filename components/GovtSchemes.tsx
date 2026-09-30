@@ -238,6 +238,7 @@ export const GovtSchemes: React.FC<GovtSchemesProps> = ({
 
   // Speech Recognition state
   const [isListening, setIsListening] = useState(false);
+  const [voiceFeedback, setVoiceFeedback] = useState<string | null>(null);
 
   // Scheme Document/Photo Upload state
   const [schemeImage, setSchemeImage] = useState<string | null>(null);
@@ -311,7 +312,7 @@ export const GovtSchemes: React.FC<GovtSchemesProps> = ({
 
       rec.start();
     } else {
-      alert("Speech recognition is not supported on this browser.");
+      setVoiceFeedback(profile.language === 'Kannada' ? 'ಈ ಬ್ರೌಸರ್‌ನಲ್ಲಿ ಧ್ವನಿ ಹುಡುಕಾಟ ಬೆಂಬಲಿತವಾಗಿಲ್ಲ.' : 'Speech recognition is not supported on this browser.');
     }
   };
 
@@ -363,7 +364,7 @@ export const GovtSchemes: React.FC<GovtSchemesProps> = ({
       window.speechSynthesis.speak(utterance);
       setSpeechSynthesisActive(true);
     } else {
-      alert("Text-to-speech is not supported in your browser.");
+      setVoiceFeedback(profile.language === 'Kannada' ? 'ಈ ಬ್ರೌಸರ್‌ನಲ್ಲಿ ಪಠ್ಯದಿಂದ ಧ್ವನಿ ಬೆಂಬಲಿತವಾಗಿಲ್ಲ.' : 'Text-to-speech is not supported in your browser.');
     }
   };
 
@@ -413,7 +414,7 @@ export const GovtSchemes: React.FC<GovtSchemesProps> = ({
   });
 
   return (
-    <div className="h-full flex flex-col bg-[#F8F9F5] dark:bg-stone-950 p-4 sm:p-6 overflow-y-auto font-outfit select-none">
+    <div className="h-full flex flex-col bg-[#F8F9F5] dark:bg-stone-950 p-3 sm:p-6 overflow-y-auto overflow-x-hidden font-outfit select-none">
       
       {/* Header Info */}
       <div className="mb-4 sm:mb-6 text-center sm:text-left">
@@ -424,10 +425,10 @@ export const GovtSchemes: React.FC<GovtSchemesProps> = ({
         >
           Government Farming Schemes
         </motion.span>
-        <h2 className="text-3xl font-black text-stone-900 dark:text-white leading-tight tracking-tight">
+        <h2 className="text-2xl sm:text-3xl font-black text-stone-900 dark:text-white leading-tight tracking-tight">
           Bharat Agricultural Schemes Portal
         </h2>
-        <p className="text-stone-500 dark:text-stone-400 font-medium text-sm mt-1">
+        <p className="text-stone-500 dark:text-stone-400 font-medium text-xs sm:text-sm mt-1">
           Explore, calculate eligibility, and instant application guides. Powered by Soil Health integration.
         </p>
       </div>
@@ -445,7 +446,7 @@ export const GovtSchemes: React.FC<GovtSchemesProps> = ({
         </div>
 
         {/* Scrollable Horizontal Row of tall rounded capsules matching Sketch 2 */}
-        <div className="flex flex-nowrap overflow-x-auto gap-4 pb-3 scrollbar-hide snap-x select-none">
+        <div className="flex flex-nowrap overflow-x-auto gap-3 sm:gap-4 pb-3 scrollbar-hide snap-x select-none max-w-full">
           {TOP_SCHEMES.map((scheme, index) => (
             <motion.div
               key={scheme.id}
@@ -489,6 +490,7 @@ export const GovtSchemes: React.FC<GovtSchemesProps> = ({
         <BottomNavigation 
           activeTab={activeTab} 
           setActiveTab={setActiveTab} 
+          isKannada={profile?.language === 'Kannada'}
         />
       </div>
 
@@ -499,7 +501,7 @@ export const GovtSchemes: React.FC<GovtSchemesProps> = ({
         </h3>
 
         {/* Search Input Bar (Identical Layout to Sketch 2) with Mic icon & Send action */}
-        <div className="flex items-center gap-2 bg-white dark:bg-stone-900 border-2 border-stone-900 dark:border-stone-800 rounded-full py-1 px-2 sm:px-3 focus-within:ring-4 focus-within:ring-green-100 shadow-md">
+        <div className="flex items-center gap-1 sm:gap-2 bg-white dark:bg-stone-900 border-2 border-stone-900 dark:border-stone-800 rounded-full py-1 px-1.5 sm:px-3 focus-within:ring-4 focus-within:ring-green-100 shadow-md max-w-full">
           <MagnifyingGlassIcon className="w-5 h-5 text-stone-400 shrink-0 ml-1.5" />
           
           <input
@@ -507,7 +509,7 @@ export const GovtSchemes: React.FC<GovtSchemesProps> = ({
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Search crop, state or custom scheme..."
-            className="flex-1 bg-transparent py-3 sm:py-4 px-2 text-stone-800 dark:text-stone-100 placeholder:text-stone-400 dark:placeholder:text-stone-500 outline-none font-bold text-sm sm:text-base"
+            className="flex-1 min-w-0 bg-transparent py-2.5 sm:py-4 px-1 sm:px-2 text-stone-800 dark:text-stone-100 placeholder:text-stone-400 dark:placeholder:text-stone-500 outline-none font-bold text-xs sm:text-base"
           />
 
           {/* Hidden File Input for Scheme/Document Scan */}
@@ -522,7 +524,7 @@ export const GovtSchemes: React.FC<GovtSchemesProps> = ({
           {/* Thumbnail preview of scanned scheme document */}
           {schemeImage && (
             <div className="relative shrink-0 flex items-center bg-stone-100 dark:bg-stone-800 p-1 rounded-lg border border-stone-200 dark:border-stone-700">
-              <img src={schemeImage} alt="Scanned Document" className="h-10 w-10 object-cover rounded shadow-inner" />
+              <img src={schemeImage} alt="Scanned Document" className="h-8 w-8 sm:h-10 sm:w-10 object-cover rounded shadow-inner" />
               <button 
                 onClick={() => setSchemeImage(null)}
                 className="absolute -top-1.5 -right-1.5 bg-red-500 text-white rounded-full w-4 h-4 flex items-center justify-center text-[10px] font-black shadow-md cursor-pointer"
@@ -535,34 +537,52 @@ export const GovtSchemes: React.FC<GovtSchemesProps> = ({
           {/* Camera Scan Trigger button */}
           <button
             onClick={() => imageInputRef.current?.click()}
-            className="p-2 text-stone-400 hover:text-green-700 hover:bg-stone-100 dark:hover:bg-stone-800 rounded-full transition-colors shrink-0"
+            className="p-1.5 sm:p-2 text-stone-400 hover:text-green-700 hover:bg-stone-100 dark:hover:bg-stone-800 rounded-full transition-colors shrink-0"
             title="Scan government scheme leaflet/certificate"
           >
-            <CameraIcon className="w-6 h-6" />
+            <CameraIcon className="w-5 h-5 sm:w-6 sm:h-6" />
           </button>
 
           {/* Voice Search (Mic Icon) matching Sketch 2 */}
           <button
             onClick={handleVoiceSearch}
-            className={`p-2 rounded-full transition-colors ${isListening ? 'bg-red-100 text-red-600 font-bold animate-pulse' : 'text-stone-400 hover:text-green-700 hover:bg-stone-100 dark:hover:bg-stone-800'}`}
+            className={`p-1.5 sm:p-2 rounded-full transition-colors shrink-0 ${isListening ? 'bg-red-100 text-red-600 font-bold animate-pulse' : 'text-stone-400 hover:text-green-700 hover:bg-stone-100 dark:hover:bg-stone-800'}`}
             title="Search using Voice assistance"
           >
-            <MicrophoneIcon className="w-6 h-6" />
+            <MicrophoneIcon className="w-5 h-5 sm:w-6 sm:h-6" />
           </button>
 
           {/* Search Trigger (Send icon) matching Sketch 2 */}
           <button 
             onClick={() => handleAISearch(searchQuery)}
             disabled={aiLoading || isAnalyzingImage}
-            className="w-10 h-10 sm:w-11 sm:h-11 bg-stone-950 dark:bg-green-700 text-white rounded-full flex items-center justify-center hover:bg-stone-800 active:scale-95 transition-transform shrink-0"
+            className="w-9 h-9 sm:w-11 sm:h-11 bg-stone-950 dark:bg-green-700 text-white rounded-full flex items-center justify-center hover:bg-stone-800 active:scale-95 transition-transform shrink-0"
           >
             {aiLoading || isAnalyzingImage ? (
-              <div className="w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin" />
+              <div className="w-4 h-4 sm:w-5 sm:h-5 border-2 border-white border-t-transparent rounded-full animate-spin" />
             ) : (
-              <ArrowRightIcon className="w-5 h-5" />
+              <ArrowRightIcon className="w-4 h-4 sm:w-5 sm:h-5" />
             )}
           </button>
         </div>
+
+        {voiceFeedback && (
+          <div 
+            role="alert"
+            aria-live="assertive"
+            className="p-3 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900 rounded-2xl flex items-center justify-between text-xs text-amber-800 dark:text-amber-300"
+          >
+            <span>{voiceFeedback}</span>
+            <button 
+              type="button"
+              onClick={() => setVoiceFeedback(null)} 
+              aria-label={profile.language === 'Kannada' ? 'ದೋಷ ಸಂದೇಶ ಮುಚ್ಚಿ' : 'Dismiss message'}
+              className="text-amber-600 hover:text-amber-800 min-h-[44px] min-w-[44px] flex items-center justify-center p-1 font-bold cursor-pointer"
+            >
+              ✕
+            </button>
+          </div>
+        )}
 
         {/* Dynamic Client search matching or AI results panel */}
         <div className="space-y-4">
@@ -790,7 +810,7 @@ export const GovtSchemes: React.FC<GovtSchemesProps> = ({
                     required
                     value={farmerState}
                     onChange={(e) => setFarmerState(e.target.value)}
-                    placeholder="e.g. Punjab, Madhya Pradesh"
+                    placeholder="e.g. Karnataka / ಕರ್ನಾಟಕ"
                     className="w-full px-4 py-3 bg-stone-50 dark:bg-stone-950 border border-stone-200 dark:border-stone-850 rounded-2xl outline-none focus:ring-2 focus:ring-green-400 text-sm font-bold text-stone-800 dark:text-stone-100"
                   />
                 </div>
@@ -799,6 +819,7 @@ export const GovtSchemes: React.FC<GovtSchemesProps> = ({
                   <label className="text-xs font-black text-stone-500 uppercase tracking-wider">Land Owned (in Acres)</label>
                   <input
                     type="number"
+                    inputMode="decimal"
                     step="0.1"
                     required
                     value={landOwned}
@@ -815,7 +836,7 @@ export const GovtSchemes: React.FC<GovtSchemesProps> = ({
                     required
                     value={cropType}
                     onChange={(e) => setCropType(e.target.value)}
-                    placeholder="e.g. Wheat, Paddy, Mustard"
+                    placeholder="e.g. Arecanut, Paddy, Coffee / ಅಡಿಕೆ, ಭತ್ತ, ಕಾಫಿ"
                     className="w-full px-4 py-3 bg-stone-50 dark:bg-stone-950 border border-stone-200 dark:border-stone-850 rounded-2xl outline-none focus:ring-2 focus:ring-green-400 text-sm font-bold text-stone-800 dark:text-stone-100"
                   />
                 </div>
@@ -846,7 +867,7 @@ export const GovtSchemes: React.FC<GovtSchemesProps> = ({
       {/* Bottom Navigation */}
       {activeTab && setActiveTab && (
         <div className="w-full py-4 shrink-0">
-          <BottomNavigation activeTab={activeTab} setActiveTab={setActiveTab} />
+          <BottomNavigation activeTab={activeTab} setActiveTab={setActiveTab} isKannada={profile?.language === 'Kannada'} />
         </div>
       )}
 

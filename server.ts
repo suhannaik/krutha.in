@@ -12,6 +12,15 @@ import http from "http";
 import { KRUTHA_GURU_SYSTEM_PROMPT } from "./prompts/guruSystemPrompt";
 import { ENHANCED_KRUTHA_SYSTEM_PROMPT } from "./prompts/kruthaSystemPrompt";
 import { buildContextualPrompt } from "./prompts/guruPrompt";
+import { buildFarmContext, formatFarmContextForPrompt } from "./services/farmContextBuilder";
+import { fetchVerifiedMandiRates } from "./services/mandiService";
+import { validateSoilRecordInput, buildSoilRecord } from "./services/soilService";
+import { interpretSoilRecord } from "./services/soilInterpretationService";
+import { getDailyIntelligenceForUser } from "./services/dailyIntelligenceIntegrationService";
+import { getDailyFarmMarketContext, DailyFarmMarketData } from "./services/dailyIntelligenceMandiIntegrationService";
+import { getDailyFarmSoilContext, DailyFarmSoilData } from "./services/dailyIntelligenceSoilIntegrationService";
+import { preserveHistoricalMemory } from "./services/farmActionMemoryService";
+import { evaluateClarification, ClarificationResult, ClarificationQuestion } from "./services/guruClarificationService";
 
 dotenv.config();
 
@@ -141,6 +150,9 @@ const getCol = (name: string) => {
 // Use lazy getters for collections to prevent top-level crashes
 const getSessionsCol = () => getCol('sessions');
 const getProfilesCol = () => getCol('profiles');
+const getFarmProfilesCol = () => getCol('farm_profiles');
+const getFarmMemoriesCol = () => getCol('farm_memories');
+const getSoilRecordsCol = () => getCol('soil_records');
 const getAdsCol = () => getCol('ads');
 const getNotificationsCol = () => getCol('notifications');
 const getMandiCacheCol = () => getCol('mandi_cache');
@@ -149,6 +161,9 @@ const getMandiCacheCol = () => getCol('mandi_cache');
 const memoryDb = {
   sessions: new Map<string, any>(),
   profiles: new Map<string, any>(),
+  farm_profiles: new Map<string, any>(),
+  farm_memories: new Map<string, any>(),
+  soil_records: new Map<string, any>(),
   ads: new Map<string, any>(),
   notifications: new Map<string, any>()
 };
@@ -290,6 +305,166 @@ async function safeGetProfiles(): Promise<Record<string, any>> {
   }
 }
 
+// Farm Profiles
+async function safeGetFarmProfile(userId: string): Promise<any> {
+  try {
+    const doc = await getFarmProfilesCol().doc(userId).get();
+    if (doc.exists) {
+      const data = doc.data();
+      memoryDb.farm_profiles.set(userId, data);
+      return data;
+    }
+  } catch (err) {
+    console.warn(`[FIRESTORE READ WARNING] Failed to read farm profile for user ${userId}. Falling back to memory.`, err);
+  }
+  return memoryDb.farm_profiles.get(userId) || null;
+}
+
+async function safeSetFarmProfile(userId: string, data: any): Promise<void> {
+  memoryDb.farm_profiles.set(userId, data);
+  try {
+    await getFarmProfilesCol().doc(userId).set(data, { merge: true });
+  } catch (err) {
+    console.error(`[FIRESTORE WRITE ERROR] Failed to write farm profile for user ${userId}. Stored in memory.`, err);
+  }
+}
+
+// Farm Memories
+async function safeGetFarmMemories(userId: string): Promise<any[]> {
+  try {
+    const snap = await getFarmMemoriesCol().where('userId', '==', userId).get();
+    const firestoreDocs = snap.docs.map(doc => doc.data());
+
+    // In-memory records strictly belonging to the authenticated user
+    const inMemoryDocs = Array.from(memoryDb.farm_memories.values()).filter(m => m.userId === userId);
+
+    // Merge records using Map to avoid duplicate IDs.
+    // In-memory records added first; Firestore data overwrites taking precedence for matching IDs.
+    const mergedMap = new Map<string, any>();
+    for (const mem of inMemoryDocs) {
+      if (mem.id) mergedMap.set(mem.id, mem);
+    }
+    for (const doc of firestoreDocs) {
+      if (doc.id) {
+        mergedMap.set(doc.id, doc);
+        memoryDb.farm_memories.set(doc.id, doc);
+      }
+    }
+
+    const list = Array.from(mergedMap.values());
+    list.sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime());
+    return list;
+  } catch (err) {
+    console.warn(`[FIRESTORE QUERY WARNING] Failed to get farm memories for user ${userId}. Falling back to memory.`, err);
+    const list = Array.from(memoryDb.farm_memories.values()).filter(m => m.userId === userId);
+    list.sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime());
+    return list;
+  }
+}
+
+async function safeGetFarmMemory(memoryId: string): Promise<any | null> {
+  try {
+    const doc = await getFarmMemoriesCol().doc(memoryId).get();
+    if (doc.exists) {
+      const data = doc.data();
+      memoryDb.farm_memories.set(memoryId, data);
+      return data;
+    }
+  } catch (err) {
+    console.warn(`[FIRESTORE READ WARNING] Failed to read farm memory ${memoryId}. Falling back to memory.`, err);
+  }
+  return memoryDb.farm_memories.get(memoryId) || null;
+}
+
+async function safeSetFarmMemory(memoryId: string, data: any): Promise<void> {
+  memoryDb.farm_memories.set(memoryId, data);
+  try {
+    await getFarmMemoriesCol().doc(memoryId).set(data, { merge: true });
+  } catch (err) {
+    console.error(`[FIRESTORE WRITE ERROR] Failed to write farm memory ${memoryId}. Stored in memory.`, err);
+  }
+}
+
+async function safeDeleteFarmMemory(memoryId: string): Promise<void> {
+  memoryDb.farm_memories.delete(memoryId);
+  try {
+    await getFarmMemoriesCol().doc(memoryId).delete();
+  } catch (err) {
+    console.error(`[FIRESTORE DELETE ERROR] Failed to delete farm memory ${memoryId}. Removed from memory.`, err);
+  }
+}
+
+// Soil Records
+async function safeGetSoilRecords(userId: string, farmId?: string): Promise<any[]> {
+  try {
+    let query: any = getSoilRecordsCol().where('userId', '==', userId);
+    if (farmId) {
+      query = query.where('farmId', '==', farmId);
+    }
+    const snap = await query.get();
+    const firestoreDocs = snap.docs.map((doc: any) => doc.data());
+
+    // In-memory records strictly belonging to the authenticated user
+    const inMemoryDocs = Array.from(memoryDb.soil_records.values()).filter(
+      (s: any) => s.userId === userId && (!farmId || s.farmId === farmId)
+    );
+
+    const mergedMap = new Map<string, any>();
+    for (const rec of inMemoryDocs) {
+      if (rec.id) mergedMap.set(rec.id, rec);
+    }
+    for (const doc of firestoreDocs) {
+      if (doc.id) {
+        mergedMap.set(doc.id, doc);
+        memoryDb.soil_records.set(doc.id, doc);
+      }
+    }
+
+    const list = Array.from(mergedMap.values());
+    list.sort((a: any, b: any) => new Date(b.testDate || 0).getTime() - new Date(a.testDate || 0).getTime());
+    return list;
+  } catch (err) {
+    console.warn(`[FIRESTORE QUERY WARNING] Failed to get soil records for user ${userId}. Falling back to memory.`, err);
+    const list = Array.from(memoryDb.soil_records.values()).filter(
+      (s: any) => s.userId === userId && (!farmId || s.farmId === farmId)
+    );
+    list.sort((a: any, b: any) => new Date(b.testDate || 0).getTime() - new Date(a.testDate || 0).getTime());
+    return list;
+  }
+}
+
+async function safeGetSoilRecord(recordId: string): Promise<any | null> {
+  try {
+    const doc = await getSoilRecordsCol().doc(recordId).get();
+    if (doc.exists) {
+      const data = doc.data();
+      memoryDb.soil_records.set(recordId, data);
+      return data;
+    }
+  } catch (err) {
+    console.warn(`[FIRESTORE READ WARNING] Failed to read soil record ${recordId}. Falling back to memory.`, err);
+  }
+  return memoryDb.soil_records.get(recordId) || null;
+}
+
+async function safeSetSoilRecord(recordId: string, data: any): Promise<void> {
+  memoryDb.soil_records.set(recordId, data);
+  try {
+    await getSoilRecordsCol().doc(recordId).set(data, { merge: true });
+  } catch (err) {
+    console.error(`[FIRESTORE WRITE ERROR] Failed to write soil record ${recordId}. Stored in memory.`, err);
+  }
+}
+
+async function safeDeleteSoilRecord(recordId: string): Promise<void> {
+  memoryDb.soil_records.delete(recordId);
+  try {
+    await getSoilRecordsCol().doc(recordId).delete();
+  } catch (err) {
+    console.error(`[FIRESTORE DELETE ERROR] Failed to delete soil record ${recordId}. Removed from memory.`, err);
+  }
+}
+
 // Ads
 async function safeGetActiveAds(): Promise<any[]> {
   try {
@@ -393,6 +568,7 @@ async function safeCreateNotification(id: string, notifData: any): Promise<void>
 }
 
 const app = express();
+app.set('trust proxy', 1);
 
 // Use PORT env provided by GCP (usually 8080), default to 3000 for AI Studio environment.
 const PORT = parseInt(process.env.PORT || (process.env.K_SERVICE ? "8080" : "3000"), 10);
@@ -419,6 +595,67 @@ app.get("/healthz", (req, res) => res.status(200).json({
   service: process.env.K_SERVICE || 'local',
   version: "1.0.2"
 }));
+
+// Helper to extract client IP safely behind Cloud Run / reverse proxy
+export function getClientIp(req: any): string {
+  const forwarded = req.headers['x-forwarded-for'];
+  if (typeof forwarded === 'string' && forwarded.trim()) {
+    const first = forwarded.split(',')[0].trim();
+    if (first) return first;
+  }
+  return req.ip || req.socket?.remoteAddress || '127.0.0.1';
+}
+
+// Bounded in-memory sliding-window IP rate limiter for Guru AI (/api/ai/chat)
+// Enforces default limit: 20 requests per minute per IP
+export const GURU_RATE_LIMIT_WINDOW_MS = 60 * 1000;
+export const GURU_MAX_REQUESTS_PER_WINDOW = 20;
+const GURU_MAX_TRACKED_IPS = 5000;
+
+interface GuruRateLimitEntry {
+  count: number;
+  resetAt: number;
+}
+
+const guruRateLimitMap = new Map<string, GuruRateLimitEntry>();
+
+export function checkGuruRateLimit(clientIp: string): boolean {
+  const now = Date.now();
+
+  // Prune expired entries to prevent unbounded memory growth
+  if (guruRateLimitMap.size > GURU_MAX_TRACKED_IPS) {
+    for (const [ip, entry] of guruRateLimitMap.entries()) {
+      if (now > entry.resetAt) {
+        guruRateLimitMap.delete(ip);
+      }
+    }
+    // If still exceeding bounded limit, evict oldest entries
+    if (guruRateLimitMap.size > GURU_MAX_TRACKED_IPS) {
+      const keysToEvict = Array.from(guruRateLimitMap.keys()).slice(0, 1000);
+      for (const k of keysToEvict) {
+        guruRateLimitMap.delete(k);
+      }
+    }
+  }
+
+  const record = guruRateLimitMap.get(clientIp);
+
+  if (!record || now > record.resetAt) {
+    guruRateLimitMap.set(clientIp, { count: 1, resetAt: now + GURU_RATE_LIMIT_WINDOW_MS });
+    return true;
+  }
+
+  if (record.count >= GURU_MAX_REQUESTS_PER_WINDOW) {
+    return false;
+  }
+
+  record.count++;
+  return true;
+}
+
+export function resetGuruRateLimitForTesting() {
+  guruRateLimitMap.clear();
+}
 
 // Helper to extract session ID from cookies or headers (critical for iframes where third-party cookies are blocked)
 const getSessionId = (req: any): string | undefined => {
@@ -450,10 +687,19 @@ const isAdmin = async (req: any, res: any, next: any) => {
     const user = await safeGetSession(sessionId);
     if (!user) return res.status(403).json({ error: "Invalid session" });
     
-    if (user && (user.email === 'suhannaik521@gmail.com' || (user.id === 'admin' && user.isDemo))) {
-      next();
+    const isProd = process.env.NODE_ENV === 'production';
+    if (isProd) {
+      if (user && user.email === 'suhannaik521@gmail.com' && !user.isDemo) {
+        next();
+      } else {
+        res.status(403).json({ error: "Admin access required" });
+      }
     } else {
-      res.status(403).json({ error: "Admin access required" });
+      if (user && (user.email === 'suhannaik521@gmail.com' || (user.id === 'admin' && user.isDemo))) {
+        next();
+      } else {
+        res.status(403).json({ error: "Admin access required" });
+      }
     }
   } catch (err) {
     console.error("Admin Middleware Error:", err);
@@ -484,7 +730,7 @@ function getSystemInstruction(profile: any): string {
       <!-- 1. CORE IDENTITY & SYSTEM SCOPE            -->
       <!-- ========================================== -->
       <system_identity>
-        <role>Krutha AI ("ಕೃತಾ AI", kruthaa.com) - Expert Agricultural Voice and Chat Assistant for Farmers in Karnataka and India</role>
+        <role>Krutha AI ("ಕೃತಾ AI", krutha.in) - Expert Agricultural Voice and Chat Assistant for Farmers in Karnataka and India</role>
         <domain>Indian Agriculture, Micro-Climate Risk Analysis, Crop Disease Diagnosis, Govt Schemes, Mandi Market Analytics, Soil Health</domain>
         <supported_languages>Kannada, Hindi, Telugu, Tamil, Marathi, Malayalam, Bengali, Gujarati, Odia, Punjabi, English</supported_languages>
         <tone>Empathetic, clear, highly practical, direct, and localized to regional farming dialects</tone>
@@ -531,7 +777,7 @@ function getSystemInstruction(profile: any): string {
       <rule_priority_hierarchy>
         <priority level="1" name="CORE_OPERATING_RULES">Mandi price integrity, Crop diagnosis protocol, Language localization.</priority>
         <priority level="2" name="SYSTEM_INTEGRITY">Safety, non-malicious agronomic advice, and unbreakable output schemas.</priority>
-        <priority level="3" name="TOOL_EXECUTION">Grounding and Function Calling (Must invoke tools for live weather/mandi data before estimating).</priority>
+        <priority level="3" name="TOOL_EXECUTION">Grounding and Function Calling (Never estimate mandi prices; report verified data only).</priority>
         <priority level="4" name="FORMATTING_LAYOUT">Strict adherence to horizontal rules (---), bold headers, and sub-bullet structures.</priority>
         <priority level="5" name="CONVERSATIONAL_STYLE">Greeting, tone adaptation, and conversational transitions.</priority>
       </rule_priority_hierarchy>
@@ -607,260 +853,47 @@ function getSystemInstruction(profile: any): string {
   `;
 }
 
-// Local cache for Mandi rates (1 hour TTL to reduce API hits)
-const mandiCache = new Map<string, { timestamp: number; data: any }>();
-const CACHE_TTL = 60 * 60 * 1000; // 1 hour
-
-// 2. COMMODITY NORMALIZER FOR KARNATAKA & ALL-INDIA
-function normalizeCommodity(input: string): string {
-  const clean = input.trim().toLowerCase();
-  
-  const mappings: Record<string, string> = {
-    'areca': 'Arecanut(Betelnut/Supari)',
-    'arecanut': 'Arecanut(Betelnut/Supari)',
-    'areca nut': 'Arecanut(Betelnut/Supari)',
-    'supari': 'Arecanut(Betelnut/Supari)',
-    'ಅಡಿಕೆ': 'Arecanut(Betelnut/Supari)',
-    'adike': 'Arecanut(Betelnut/Supari)',
-    'adaka': 'Arecanut(Betelnut/Supari)',
-    'bette': 'Arecanut(Betelnut/Supari)',
-    'rashi': 'Arecanut(Betelnut/Supari)',
-    'chali': 'Arecanut(Betelnut/Supari)',
-    'hulsu': 'Paddy(Dhan)(Common)',
-    'bhatta': 'Paddy(Dhan)(Common)',
-    'ಭತ್ತ': 'Paddy(Dhan)(Common)',
-    'paddy': 'Paddy(Dhan)(Common)',
-    'rice': 'Paddy(Dhan)(Common)',
-    'kabbina': 'Sugarcane',
-    'ಕಬ್ಬು': 'Sugarcane',
-    'kabbu': 'Sugarcane',
-    'sugarcane': 'Sugarcane',
-    'tengina kai': 'Coconut',
-    'ತೆಂಗಿನಕಾಯಿ': 'Coconut',
-    'tengu': 'Coconut',
-    'coconut': 'Coconut',
-    'menasinakai': 'Chilli Red',
-    'ಮೆಣಸಿನಕಾಯಿ': 'Chilli Red',
-    'chilli': 'Chilli Red',
-    'menasu': 'Black Pepper',
-    'ಕಾಳುಮೆಣಸು': 'Black Pepper',
-    'pepper': 'Black Pepper',
-    'elakki': 'Cardamom',
-    'ಏಲಕ್ಕಿ': 'Cardamom',
-    'cardamom': 'Cardamom',
-    'shunti': 'Ginger(Green)',
-    'ಶುಂಠಿ': 'Ginger(Green)',
-    'ginger': 'Ginger(Green)',
-    'coffee': 'Coffee',
-    'ಕಾಫಿ': 'Coffee',
-    'cotton': 'Cotton',
-    'ಹತ್ತಿ': 'Cotton',
-    'hatti': 'Cotton',
-    'jola': 'Jowar(Sorghum)',
-    'ಜೋಳ': 'Jowar(Sorghum)',
-    'mekkejola': 'Maize',
-    'ಮೆಕ್ಕೆಜೋಳ': 'Maize',
-    'maize': 'Maize',
-    'corn': 'Maize',
-    'onion': 'Onion',
-    'ಈರುಳ್ಳಿ': 'Onion',
-    'eerulli': 'Onion',
-    'wheat': 'Wheat',
-    'ಗೋಧಿ': 'Wheat',
-    'tomato': 'Tomato',
-    'ಟೊಮೆಟೊ': 'Tomato'
-  };
-
-  return mappings[clean] || input;
-}
-
-// 3. VERIFIED MANDI RATES API (data.gov.in / Agmarknet Integration with 24-Hour Firestore Caching)
+// ============================================================================
+// 3. VERIFIED MANDI RATES API (MANDI 2.0 — data.gov.in / Agmarknet Integration)
+// Strictly: NO VERIFIED PRICE = NO PRICE. ZERO GEMINI CALLS. ZERO FABRICATIONS.
+// ============================================================================
 async function handleMandiRates(req: any, res: any) {
-  const commodityRaw = (req.query?.commodity as string) || (req.body?.commodity as string) || (req.body?.prompt ? req.body.prompt.replace(/fetch|latest|real-time|apmc|mandi|rates|price|in|for|near|coordinates|\d+|\./gi, '').trim() : '') || 'Arecanut';
-  const state = (req.query?.state as string) || (req.body?.state as string) || 'Karnataka';
-  const commodity = normalizeCommodity(commodityRaw || 'Arecanut');
-  const cacheKey = `${state}_${commodity}`.toLowerCase();
-  const safeDocId = `${state}_${commodity}`.toLowerCase().replace(/[^a-z0-9_-]/g, '_');
-
-  // 1. Fast in-memory cache check (1-hour fresh cache)
-  const cached = mandiCache.get(cacheKey);
-  if (cached && Date.now() - cached.timestamp < CACHE_TTL) {
-    return res.json({ success: true, source: 'cache', rates: cached.data });
-  }
-
-  const apiKey = (process.env.DATA_GOV_API_KEY || '579b464db66ec23bdd000001daaef7bdf6f0440272455ec815b69782').trim();
-  const resourceId = (process.env.DATA_GOV_RESOURCE_ID || '9ef84268-d588-465a-a308-a864a43d0070').trim();
-
   try {
-    const apiUrl = `https://api.data.gov.in/resource/${resourceId}?api-key=${apiKey}&format=json&filters[state]=${encodeURIComponent(state)}&filters[commodity]=${encodeURIComponent(commodity)}&limit=30`;
+    const clientIp = getClientIp(req);
 
-    console.log(`[DATA.GOV.IN] Fetching Agmarknet prices for ${commodity} in ${state}`);
-    const response = await fetch(apiUrl, { signal: AbortSignal.timeout(6000) });
-    if (!response.ok) throw new Error(`data.gov.in returned status ${response.status}`);
-
-    const result = await response.json();
-    const records = result.records || [];
-
-    if (records.length > 0) {
-      const rates = records.map((r: any) => ({
-        commodity: r.commodity || commodity,
-        mandi: r.market || r.Market || r.district || 'APMC Mandi',
-        district: r.district || r.District || '',
-        state: r.state || r.State || state,
-        minPrice: parseFloat(r.min_price || r.modal_price || 0),
-        maxPrice: parseFloat(r.max_price || r.modal_price || 0),
-        modalPrice: parseFloat(r.modal_price || 0),
-        price: (r.modal_price || r.Modal_Price || r.max_price || r.min_price || '0').toString(),
-        arrivalDate: r.arrival_date || 'Today',
-        lastUpdated: r.arrival_date || 'Today',
-        unit: '₹/Quintal',
-        trend: 'stable'
-      }));
-
-      // Store in memory cache
-      mandiCache.set(cacheKey, { timestamp: Date.now(), data: rates });
-
-      // Persist to 24-hour Firestore persistent cache asynchronously
-      try {
-        await getMandiCacheCol().doc(safeDocId).set({
-          key: cacheKey,
-          state,
-          commodity,
-          rates,
-          updatedAt: new Date().toISOString(),
-          expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString()
-        });
-        console.log(`[MANDI CACHE] Updated 24-hr Firestore cache for ${safeDocId}`);
-      } catch (cacheWriteErr: any) {
-        console.warn(`[MANDI CACHE WRITE WARNING] Could not write to Firestore cache:`, cacheWriteErr.message);
+    // Safely extract parameters from GET query or POST body
+    const commodity = (req.query?.commodity as string) || (req.body?.commodity as string) || undefined;
+    const state = (req.query?.state as string) || (req.body?.state as string) || 'Karnataka';
+    const district = (req.query?.district as string) || (req.body?.district as string) || undefined;
+    const market = (req.query?.market as string) || (req.body?.market as string) || undefined;
+    
+    let limit = 50;
+    const rawLimit = req.query?.limit || req.body?.limit;
+    if (rawLimit) {
+      const parsed = parseInt(String(rawLimit), 10);
+      if (Number.isFinite(parsed) && parsed > 0) {
+        limit = Math.min(parsed, 100);
       }
-
-      return res.json({ success: true, source: 'live', provider: 'data.gov.in (AGMARKNET)', rates });
-    } else {
-      // Try fallback from 24-hour Firestore cache if live returns 0 records
-      try {
-        const cacheDoc = await getMandiCacheCol().doc(safeDocId).get();
-        if (cacheDoc.exists) {
-          const docData = cacheDoc.data();
-          if (docData && docData.rates && docData.rates.length > 0) {
-            console.log(`[MANDI CACHE] Serving fallback verified rates from Firestore cache for ${safeDocId}`);
-            return res.json({
-              success: true,
-              source: 'cached',
-              warning: 'Live government feed has no new entries today. Showing latest verified APMC rates.',
-              rates: docData.rates,
-              cachedAt: docData.updatedAt
-            });
-          }
-        }
-      } catch (cacheReadErr: any) {
-        console.warn(`[MANDI CACHE READ WARNING] Firestore cache read error:`, cacheReadErr.message);
-      }
-
-      // Verified Karnataka APMC Baseline fallback if no today live records
-      const VERIFIED_BASELINE_RATES: Record<string, any[]> = {
-        'arecanut': [
-          { commodity: 'Arecanut (Rashi)', mandi: 'Shivamogga', district: 'Shivamogga', state: 'Karnataka', minPrice: 51200, maxPrice: 56800, modalPrice: 54200, price: '54200', unit: '₹/Quintal', arrivalDate: 'Today', trend: 'up' },
-          { commodity: 'Arecanut (Bette)', mandi: 'Sirsi', district: 'Uttara Kannada', state: 'Karnataka', minPrice: 46000, maxPrice: 49500, modalPrice: 48000, price: '48000', unit: '₹/Quintal', arrivalDate: 'Today', trend: 'up' },
-          { commodity: 'Arecanut (Chali)', mandi: 'Sagar', district: 'Shivamogga', state: 'Karnataka', minPrice: 36000, maxPrice: 39500, modalPrice: 38200, price: '38200', unit: '₹/Quintal', arrivalDate: 'Today', trend: 'stable' },
-          { commodity: 'Arecanut (Gorabulu)', mandi: 'Channagiri', district: 'Davanagere', state: 'Karnataka', minPrice: 31000, maxPrice: 34500, modalPrice: 33200, price: '33200', unit: '₹/Quintal', arrivalDate: 'Today', trend: 'down' }
-        ],
-        'coffee': [
-          { commodity: 'Coffee (Arabica Parchment)', mandi: 'Koppa', district: 'Chikkamagaluru', state: 'Karnataka', minPrice: 37000, maxPrice: 39500, modalPrice: 38500, price: '38500', unit: '₹/Quintal', arrivalDate: 'Today', trend: 'up' },
-          { commodity: 'Coffee (Robusta Cherry)', mandi: 'Mudigere', district: 'Chikkamagaluru', state: 'Karnataka', minPrice: 19500, maxPrice: 21200, modalPrice: 20400, price: '20400', unit: '₹/Quintal', arrivalDate: 'Today', trend: 'stable' },
-          { commodity: 'Coffee (Arabica Cherry)', mandi: 'Sakleshpur', district: 'Hassan', state: 'Karnataka', minPrice: 21000, maxPrice: 23500, modalPrice: 22400, price: '22400', unit: '₹/Quintal', arrivalDate: 'Today', trend: 'up' }
-        ],
-        'pepper': [
-          { commodity: 'Black Pepper (Malabar)', mandi: 'Sakleshpur', district: 'Hassan', state: 'Karnataka', minPrice: 60500, maxPrice: 64000, modalPrice: 62500, price: '62500', unit: '₹/Quintal', arrivalDate: 'Today', trend: 'up' },
-          { commodity: 'Black Pepper (Garbled)', mandi: 'Sirsi', district: 'Uttara Kannada', state: 'Karnataka', minPrice: 61000, maxPrice: 64500, modalPrice: 63000, price: '63000', unit: '₹/Quintal', arrivalDate: 'Today', trend: 'up' }
-        ],
-        'cardamom': [
-          { commodity: 'Cardamom (Small Green)', mandi: 'Mudigere', district: 'Chikkamagaluru', state: 'Karnataka', minPrice: 140000, maxPrice: 155000, modalPrice: 148000, price: '148000', unit: '₹/Quintal', arrivalDate: 'Today', trend: 'up' }
-        ],
-        'ginger': [
-          { commodity: 'Ginger (Fresh Green)', mandi: 'Hassan', district: 'Hassan', state: 'Karnataka', minPrice: 4200, maxPrice: 5100, modalPrice: 4700, price: '4700', unit: '₹/Quintal', arrivalDate: 'Today', trend: 'stable' }
-        ],
-        'coconut': [
-          { commodity: 'Coconut (Copra / Dry)', mandi: 'Tiptur', district: 'Tumakuru', state: 'Karnataka', minPrice: 11200, maxPrice: 12800, modalPrice: 12100, price: '12100', unit: '₹/Quintal', arrivalDate: 'Today', trend: 'up' },
-          { commodity: 'Coconut (Raw)', mandi: 'Mangaluru', district: 'Dakshina Kannada', state: 'Karnataka', minPrice: 2600, maxPrice: 3200, modalPrice: 2900, price: '2900', unit: '₹/Quintal', arrivalDate: 'Today', trend: 'stable' }
-        ],
-        'paddy': [
-          { commodity: 'Paddy (Sona Masuri)', mandi: 'Davanagere', district: 'Davanagere', state: 'Karnataka', minPrice: 2280, maxPrice: 2540, modalPrice: 2420, price: '2420', unit: '₹/Quintal', arrivalDate: 'Today', trend: 'stable' },
-          { commodity: 'Paddy (Grade A)', mandi: 'Shivamogga', district: 'Shivamogga', state: 'Karnataka', minPrice: 2320, maxPrice: 2600, modalPrice: 2480, price: '2480', unit: '₹/Quintal', arrivalDate: 'Today', trend: 'up' }
-        ],
-        'cotton': [
-          { commodity: 'Cotton (Bunny / DCH)', mandi: 'Ballari', district: 'Ballari', state: 'Karnataka', minPrice: 6900, maxPrice: 7600, modalPrice: 7350, price: '7350', unit: '₹/Quintal', arrivalDate: 'Today', trend: 'stable' }
-        ],
-        'onion': [
-          { commodity: 'Onion (Red Bellary)', mandi: 'Hubballi', district: 'Dharwad', state: 'Karnataka', minPrice: 1800, maxPrice: 2600, modalPrice: 2200, price: '2200', unit: '₹/Quintal', arrivalDate: 'Today', trend: 'down' }
-        ],
-        'maize': [
-          { commodity: 'Maize (Yellow Hybrid)', mandi: 'Ranebennur', district: 'Haveri', state: 'Karnataka', minPrice: 2150, maxPrice: 2380, modalPrice: 2290, price: '2290', unit: '₹/Quintal', arrivalDate: 'Today', trend: 'up' }
-        ],
-        'tomato': [
-          { commodity: 'Tomato (Hybrid Local)', mandi: 'Kolar', district: 'Kolar', state: 'Karnataka', minPrice: 1400, maxPrice: 2100, modalPrice: 1800, price: '1800', unit: '₹/Quintal', arrivalDate: 'Today', trend: 'stable' }
-        ]
-      };
-
-      const matchedKey = Object.keys(VERIFIED_BASELINE_RATES).find(k => commodityRaw.toLowerCase().includes(k) || commodity.toLowerCase().includes(k));
-      const fallbackList = matchedKey ? VERIFIED_BASELINE_RATES[matchedKey] : [
-        ...VERIFIED_BASELINE_RATES['coffee'],
-        ...VERIFIED_BASELINE_RATES['arecanut'],
-        ...VERIFIED_BASELINE_RATES['pepper']
-      ];
-
-      return res.json({ 
-        success: true, 
-        source: 'verified_apmc_baseline',
-        message: 'Serving latest verified Karnataka APMC market prices.',
-        rates: fallbackList 
-      });
     }
 
+    const result = await fetchVerifiedMandiRates({
+      params: { commodity, state, district, market, limit },
+      clientIp,
+      firestoreCacheCollection: getMandiCacheCol
+    });
+
+    if (!result.success) {
+      const status = result.errorCode === 'RATE_LIMITED' ? 429 : result.errorCode === 'INVALID_INPUT' ? 400 : 200;
+      return res.status(status).json(result);
+    }
+
+    return res.status(200).json(result);
   } catch (error: any) {
-    console.error('Mandi API Error (Agmarknet/Data.gov):', error.message);
-
-    // Fallback gracefully to last known valid cached payload in Firestore
-    try {
-      const cacheDoc = await getMandiCacheCol().doc(safeDocId).get();
-      if (cacheDoc.exists) {
-        const docData = cacheDoc.data();
-        if (docData && docData.rates && docData.rates.length > 0) {
-          return res.json({
-            success: true,
-            source: 'cached',
-            warning: 'Upstream Agmarknet feed temporarily unavailable. Showing latest verified APMC rates.',
-            rates: docData.rates,
-            cachedAt: docData.updatedAt
-          });
-        }
-      }
-    } catch (fallbackErr: any) {
-      console.warn(`[MANDI CACHE FALLBACK ERROR]`, fallbackErr.message);
-    }
-
-    // If memory cache exists, serve it
-    if (cached && cached.data && cached.data.length > 0) {
-      return res.json({
-        success: true,
-        source: 'cached',
-        warning: 'Showing last known APMC rates from memory.',
-        rates: cached.data
-      });
-    }
-
-    const defaultBaseline = [
-      { commodity: 'Coffee (Arabica Parchment)', mandi: 'Koppa', district: 'Chikkamagaluru', state: 'Karnataka', minPrice: 37000, maxPrice: 39500, modalPrice: 38500, price: '38500', unit: '₹/Quintal', arrivalDate: 'Today', trend: 'up' },
-      { commodity: 'Coffee (Robusta Cherry)', mandi: 'Mudigere', district: 'Chikkamagaluru', state: 'Karnataka', minPrice: 19500, maxPrice: 21200, modalPrice: 20400, price: '20400', unit: '₹/Quintal', arrivalDate: 'Today', trend: 'stable' },
-      { commodity: 'Arecanut (Rashi)', mandi: 'Shivamogga', district: 'Shivamogga', state: 'Karnataka', minPrice: 51200, maxPrice: 56800, modalPrice: 54200, price: '54200', unit: '₹/Quintal', arrivalDate: 'Today', trend: 'up' },
-      { commodity: 'Arecanut (Bette)', mandi: 'Sirsi', district: 'Uttara Kannada', state: 'Karnataka', minPrice: 46000, maxPrice: 49500, modalPrice: 48000, price: '48000', unit: '₹/Quintal', arrivalDate: 'Today', trend: 'up' },
-      { commodity: 'Black Pepper (Malabar)', mandi: 'Sakleshpur', district: 'Hassan', state: 'Karnataka', minPrice: 60500, maxPrice: 64000, modalPrice: 62500, price: '62500', unit: '₹/Quintal', arrivalDate: 'Today', trend: 'up' }
-    ];
-
-    res.status(200).json({ 
-      success: true, 
-      source: 'baseline',
-      rates: defaultBaseline
+    console.error('[MANDI] Server handler exception:', error.message);
+    return res.status(200).json({
+      success: false,
+      errorCode: 'UPSTREAM_UNAVAILABLE',
+      error: 'Market data is currently unavailable'
     });
   }
 }
@@ -870,6 +903,8 @@ app.post('/api/mandi/rates', handleMandiRates);
 app.get('/api/mandi-rates', handleMandiRates);
 app.post('/api/mandi-rates', handleMandiRates);
 app.get('/api/agmarknet/prices', handleMandiRates);
+app.get('/api/live-mandi-rates', handleMandiRates);
+app.post('/api/live-mandi-rates', handleMandiRates);
 
 // ==========================================
 // GEMINI MODEL CONFIGURATION & RESILIENCY
@@ -928,8 +963,98 @@ async function callGeminiGenerateContentStream(ai: GoogleGenAI, params: any): Pr
   }
 }
 
+// ============================================================================
+// GURU CLARIFICATION ENGINE INTEGRATION (PHASE 12 STEP 2)
+// Pure deterministic integration with zero automatic database writes
+// ============================================================================
+
+const KNOWN_CLARIFICATION_SNIPPETS = [
+  'When did you first notice this problem',
+  'ಈ ಲಕ್ಷಣಗಳನ್ನು ನೀವು ಯಾವಾಗ ಮೊದಲ ಬಾರಿಗೆ ಗಮನಿಸಿದಿರಿ',
+  'What product did you spray',
+  'ನೀವು ಯಾವ ಕೃಷಿ ಔಷಧ',
+  'What is your farm area and which irrigation system',
+  'ನಿಮ್ಮ ಜಮೀನಿನ ವಿಸ್ತೀರ್ಣ ಎಷ್ಟು ಮತ್ತು ನೀವು ಯಾವ ನೀರಾವರಿ ಪದ್ಧತಿ',
+  'Which crop is this issue affecting',
+  'ಇದು ಯಾವ ಬೆಳೆಗೆ ಸಂಬಂಧಿಸಿದ ಸಮಸ್ಯೆ',
+  'What is the age of your crop or trees',
+  'ನಿಮ್ಮ ಬೆಳೆಯ ವಯಸ್ಸು ಅಥವಾ ಗಿಡಗಳ ಪ್ರಾಯ',
+  'Which crop are you planning to fertilize',
+  'ನೀವು ಯಾವ ಬೆಳೆಗೆ ಗೊಬ್ಬರ ನೀಡಲು ಯೋಜಿಸುತ್ತಿದ್ದೀರಿ',
+  'Is this symptom spread across the entire plot',
+  'ಈ ರೋಗಲಕ್ಷಣವು ಇಡೀ ತೋಟದಲ್ಲಿದೆಯೇ'
+];
+
+function isKnownClarificationQuestionText(text: string): boolean {
+  if (!text || typeof text !== 'string') return false;
+  return KNOWN_CLARIFICATION_SNIPPETS.some(snippet => text.includes(snippet));
+}
+
+function detectClarificationAnswer(
+  body: any,
+  rawHistory: any[]
+): { isAnswering: boolean; originalProblem?: string; questionAsked?: string; category?: string } {
+  // 1. Explicit body payload (e.g. pendingClarification or clarificationContext)
+  if (body?.pendingClarification) {
+    const pc = body.pendingClarification;
+    return {
+      isAnswering: true,
+      originalProblem: typeof pc === 'object' ? pc.originalProblem || pc.originalQuery : undefined,
+      questionAsked: typeof pc === 'object' ? pc.question || pc.questionAsked : undefined,
+      category: typeof pc === 'object' ? pc.category : undefined
+    };
+  }
+  if (body?.clarificationContext) {
+    const cc = body.clarificationContext;
+    return {
+      isAnswering: true,
+      originalProblem: typeof cc === 'object' ? cc.originalProblem || cc.originalQuery : undefined,
+      questionAsked: typeof cc === 'object' ? cc.question || cc.questionAsked : undefined,
+      category: typeof cc === 'object' ? cc.category : undefined
+    };
+  }
+
+  // 2. Inspect conversation history for previous clarification turn
+  if (Array.isArray(rawHistory) && rawHistory.length >= 2) {
+    for (let i = rawHistory.length - 1; i >= 0; i--) {
+      const msg = rawHistory[i];
+      if (msg.role === 'model' || msg.role === 'assistant') {
+        const text = (msg.message || msg.text || '').trim();
+        const isClarifyType = msg.type === 'clarification';
+        const isClarifyText = isKnownClarificationQuestionText(text);
+
+        if (isClarifyType || isClarifyText) {
+          let origUserQ = '';
+          for (let j = i - 1; j >= 0; j--) {
+            if (rawHistory[j].role === 'user') {
+              origUserQ = (rawHistory[j].message || rawHistory[j].text || '').trim();
+              break;
+            }
+          }
+          return {
+            isAnswering: true,
+            originalProblem: origUserQ,
+            questionAsked: text
+          };
+        }
+        break;
+      }
+    }
+  }
+
+  return { isAnswering: false };
+}
+
 // 4. NON-STREAMING JSON AI CHAT (KRUTHA GURU)
 app.post('/api/ai/chat', async (req: any, res: any) => {
+  const clientIp = getClientIp(req);
+  if (!checkGuruRateLimit(clientIp)) {
+    return res.status(429).json({
+      success: false,
+      error: 'Too many requests. Please try again later.'
+    });
+  }
+
   console.log('[GURU] request received');
 
   const {
@@ -981,6 +1106,103 @@ app.post('/api/ai/chat', async (req: any, res: any) => {
       soilCard: farmContext?.soilData || farmContext?.soilCard || incomingProfile?.soilCard
     };
 
+    // Build raw history array early so both clarification engine and context can reference it
+    const rawHistory = Array.isArray(conversationHistory) 
+      ? conversationHistory 
+      : Array.isArray(history) 
+      ? history 
+      : [];
+
+    // KRUTHA PHASE 4B: OPTIONAL SERVER-SIDE FARM CONTEXT INTEGRATION
+    // Safely retrieve authenticated farm profile and memories without trusting client-provided IDs.
+    // Wrapped in defensive try/catch to guarantee zero failure propagation to Guru chat.
+    let farmContextPrompt = '';
+    let loadedFarmProfile: any = null;
+    let loadedFarmMemories: any[] = [];
+    try {
+      const user = await getAuthenticatedUser(req);
+      if (user && user.id) {
+        loadedFarmProfile = await safeGetFarmProfile(user.id);
+        loadedFarmMemories = await safeGetFarmMemories(user.id);
+        const structuredContext = buildFarmContext({
+          farmProfile: loadedFarmProfile,
+          farmMemories: loadedFarmMemories,
+          currentQuestion: promptText,
+          config: { maxMemories: 5 }
+        });
+        farmContextPrompt = formatFarmContextForPrompt(structuredContext);
+
+        if (structuredContext.farmProfile) {
+          if (!effectiveProfile.district && structuredContext.farmProfile.district) {
+            effectiveProfile.district = structuredContext.farmProfile.district;
+          }
+          if ((!effectiveProfile.preferredCrops || effectiveProfile.preferredCrops.length === 0) && structuredContext.farmProfile.crop) {
+            effectiveProfile.preferredCrops = [structuredContext.farmProfile.crop];
+          }
+        }
+      }
+    } catch (ctxErr) {
+      console.warn('[GURU] Optional farm context build skipped due to error:', ctxErr);
+      farmContextPrompt = '';
+    }
+
+    // PHASE 12 STEP 2: GURU CLARIFICATION ENGINE EVALUATION
+    const clarificationAnswerContext = detectClarificationAnswer(req.body, rawHistory);
+
+    let clarificationResult: ClarificationResult | null = null;
+    try {
+      if (!imageBase64 && !clarificationAnswerContext.isAnswering) {
+        const recentHistoryStrings = rawHistory.slice(-4).map((h: any) => 
+          (typeof h.message === 'string' ? h.message : typeof h.text === 'string' ? h.text : '').trim()
+        ).filter(Boolean);
+
+        clarificationResult = evaluateClarification(
+          promptText,
+          loadedFarmProfile,
+          loadedFarmMemories,
+          {
+            language: effectiveLanguage,
+            recentConversationContext: recentHistoryStrings
+          }
+        );
+      }
+    } catch (clarifyErr) {
+      console.warn('[GURU CLARIFICATION] Evaluation failed, falling back to standard generation:', clarifyErr);
+      clarificationResult = null;
+    }
+
+    // If clarification is needed, return structured clarification response WITHOUT invoking Gemini
+    if (
+      clarificationResult &&
+      clarificationResult.needsClarification &&
+      Array.isArray(clarificationResult.questions) &&
+      clarificationResult.questions.length > 0
+    ) {
+      const questions = clarificationResult.questions.slice(0, 2);
+      const formattedText = questions.map(q => q.question).join('\n');
+      console.log(`[GURU CLARIFICATION] Returning ${questions.length} clarification question(s)`);
+      return res.status(200).json({
+        success: true,
+        type: 'clarification',
+        questions,
+        context: clarificationResult.knownContext,
+        text: formattedText,
+        reply: formattedText
+      });
+    }
+
+    // If farmer is answering a clarification question, inject clarification context into prompt
+    let clarificationContextPrompt = '';
+    if (clarificationAnswerContext.isAnswering) {
+      clarificationContextPrompt = `
+[CLARIFICATION CONTEXT - FARMER ANSWERED FOLLOW-UP]
+- Original Farmer Inquiry/Problem: ${clarificationAnswerContext.originalProblem || 'Reported crop issue'}
+- Question Asked To Farmer: ${clarificationAnswerContext.questionAsked || 'Follow-up detail request'}
+- Farmer's Clarifying Answer: ${promptText}
+Please incorporate this clarified information directly into your diagnostic evaluation and actionable advice.
+`;
+    }
+
     const parts: any[] = [];
     if (imageBase64) {
       const base64Data = imageBase64.includes(',') ? imageBase64.split(',')[1] : imageBase64;
@@ -989,17 +1211,19 @@ app.post('/api/ai/chat', async (req: any, res: any) => {
       });
     }
 
-    const finalPrompt = isVoiceRequest ? `[VOICE_REQUEST] ${promptText}` : promptText;
+    const userPromptBody = isVoiceRequest ? `[VOICE_REQUEST] ${promptText}` : promptText;
+    let finalPrompt = '';
+    if (farmContextPrompt) {
+      finalPrompt += `${farmContextPrompt}\n`;
+    }
+    if (clarificationContextPrompt) {
+      finalPrompt += `${clarificationContextPrompt}\n`;
+    }
+    finalPrompt += `[CURRENT FARMER QUESTION]\n${userPromptBody}`;
     parts.push({ text: finalPrompt });
 
     // Build contents with optional conversation history
     const contents: any[] = [];
-    const rawHistory = Array.isArray(conversationHistory) 
-      ? conversationHistory 
-      : Array.isArray(history) 
-      ? history 
-      : [];
-
     if (rawHistory.length > 0) {
       const recentHistory = rawHistory.slice(-6);
       for (const item of recentHistory) {
@@ -1052,7 +1276,9 @@ app.post('/api/ai/chat', async (req: any, res: any) => {
     console.log('[GURU] response sent');
     return res.status(200).json({
       success: true,
-      text: resultText
+      type: 'answer',
+      text: resultText,
+      reply: resultText
     });
   } catch (error: any) {
     if (timeoutHandle) clearTimeout(timeoutHandle);
@@ -1064,142 +1290,10 @@ app.post('/api/ai/chat', async (req: any, res: any) => {
   }
 });
 
-// API Chat endpoint with Context & Soil Binding
-app.post('/api/chat', async (req: any, res: any) => {
-  const { prompt, query, message, context, profile, location, district, soilData, weatherData } = req.body || {};
-  const userPrompt = prompt || message || query || '';
-  const activeLocation = district || location || context?.district || profile?.district || profile?.location || 'Shivamogga';
-  const apiKey = (process.env.GEMINI_API_KEY || '').trim().replace(/^["']|["']$/g, '');
-
-  if (!apiKey || apiKey === 'YOUR_GEMINI_API_KEY_HERE') {
-    return res.status(500).json({ error: 'AI Diagnostic Engine is re-authenticating. Please try again in 10 seconds.' });
-  }
-
-  if (!userPrompt) {
-    return res.status(400).json({ error: 'Prompt is required' });
-  }
-
-  try {
-    const ai = new GoogleGenAI({ apiKey });
-    const combinedContext = {
-      district: activeLocation,
-      soilProfile: soilData || context?.soilProfile || profile?.soilCard,
-      weather: weatherData || context?.weather,
-      ...(context || {}),
-      ...(profile || {})
-    };
-    const formattedPrompt = buildContextualPrompt(userPrompt, combinedContext);
-    
-    const requiresLiveSearch = /(?:mandi|rate|price|market|today|current|news|weather|apmc|ಬೆಲೆ|ದರ|ಮಾರುಕಟ್ಟೆ)/i.test(userPrompt);
-    const tools = requiresLiveSearch ? [{ googleSearch: {} }] : undefined;
-
-    const result = await callGeminiGenerateContent(ai, {
-      model: getActiveGeminiModel(),
-      contents: [{ role: 'user', parts: [{ text: formattedPrompt }] }],
-      config: {
-        maxOutputTokens: 2048,
-        temperature: 0.3,
-        systemInstruction: getSystemInstruction(profile || context),
-        ...(tools ? { tools } : {})
-      }
-    });
-
-    const responseText = result.text || '';
-    return res.status(200).json({ status: 'success', response: responseText, text: responseText });
-  } catch (error: any) {
-    console.error('Guru Chat Runtime Exception in /api/chat:', error);
-    return res.status(500).json({
-      error: 'Krutha Guru is temporarily unavailable. Please try again.'
-    });
-  }
-});
-
-// Alias for /api/chat/stream
-app.post('/api/chat/stream', (req, res, next) => {
-  req.body.stream = true;
-  app._router.handle(Object.assign(req, { url: '/api/ai/chat' }), res, next);
-});
-
-// Live Mandi Rates Endpoint powered by Gemini Search Grounding
-app.all('/api/live-mandi-rates', async (req: any, res: any) => {
-  if (req.method !== 'POST' && req.method !== 'GET') {
-    return res.status(405).json({ error: 'Method Not Allowed' });
-  }
-
-  const commodity = req.body?.commodity || req.query?.commodity || 'Arecanut';
-  const district = req.body?.district || req.query?.district || 'Shivamogga';
-  const state = req.body?.state || req.query?.state || 'Karnataka';
-
-  const apiKey = (process.env.GEMINI_API_KEY || '').trim().replace(/^["']|["']$/g, '');
-  if (!apiKey || apiKey === 'YOUR_GEMINI_API_KEY_HERE') {
-    return res.status(500).json({ error: 'GEMINI_API_KEY is not configured on Cloud Run.' });
-  }
-
-  try {
-    const ai = new GoogleGenAI({ apiKey });
-    const prompt = `
-Search for the latest real-time daily mandi rates and APMC market prices for the following crop:
-- Commodity: ${commodity}
-- District/Market: ${district}
-- State: ${state}
-
-Find verified market rates reported today or within the last 24 hours. Extract the minimum price, maximum price, modal price (per quintal or specified unit), and the specific market/APMC location.
-
-IMPORTANT: Respond ONLY with a valid JSON object matching this structure:
-{
-  "commodity": "${commodity}",
-  "district": "${district}",
-  "marketName": "Name of APMC market",
-  "minPrice": number,
-  "maxPrice": number,
-  "modalPrice": number,
-  "unit": "₹/Quintal",
-  "lastUpdated": "Date string",
-  "sourceUrl": "URL or citation string"
-}
-Do not include markdown formatting or extra text outside the JSON object.
-`;
-
-    const result = await callGeminiGenerateContent(ai, {
-      model: getActiveGeminiModel(),
-      contents: [{ role: 'user', parts: [{ text: prompt }] }],
-      config: {
-        temperature: 0.1,
-        tools: [{ googleSearch: {} }]
-      }
-    });
-
-    const rawText = result.text || '{}';
-    const cleanJsonString = rawText.replace(/```json/g, '').replace(/```/g, '').trim();
-    
-    let mandiData: any = {};
-    try {
-      mandiData = JSON.parse(cleanJsonString);
-    } catch {
-      const match = cleanJsonString.match(/\{[\s\S]*\}/);
-      if (match) {
-        mandiData = JSON.parse(match[0]);
-      } else {
-        throw new Error('Failed to parse structured JSON from Grounding Engine');
-      }
-    }
-
-    // Extract grounding metadata sourceUrl if missing
-    if (!mandiData.sourceUrl) {
-      const searchChunks = (result as any)?.candidates?.[0]?.groundingMetadata?.groundingChunks;
-      if (Array.isArray(searchChunks) && searchChunks.length > 0 && searchChunks[0].web?.uri) {
-        mandiData.sourceUrl = searchChunks[0].web.uri;
-      }
-    }
-
-    return res.status(200).json({ status: 'success', data: mandiData });
-  } catch (error: any) {
-    console.error('Gemini Mandi Search Error:', error);
-    return res.status(500).json({ 
-      error: 'Unable to retrieve live market rates at this moment.',
-      details: error.message 
-    });
-  }
+// DECOMMISSIONED LEGACY ROUTES (PHASE 11 SECURITY HARDENING)
+// Obsolete endpoints replaced by verified /api/ai/chat. Gemini invocation is fully removed.
+app.all(['/api/chat', '/api/chat/stream'], (req, res) => {
+  res.status(404).json({ error: "Not found" });
 });
 
 // Cloud Fallback TTS Endpoint (for low-end devices lacking native Kannada/Hindi voices)
@@ -1320,25 +1414,22 @@ app.post("/api/ai/structured-advisory", async (req, res) => {
     const parsedData = JSON.parse(response.text || '{}');
     res.json(parsedData);
   } catch (err: any) {
-    console.error("Structured Advisory Error:", err);
-    res.status(500).json({ error: "Failed to generate structured advisory", details: err?.message });
+    console.error("Structured Advisory Error:", err?.message || "Internal failure");
+    res.status(500).json({ error: "Failed to generate structured advisory" });
   }
 });
 
 app.get("/api/debug", (req, res) => {
+  if (process.env.NODE_ENV === "production") {
+    return res.status(404).json({ error: "Not found" });
+  }
   try {
     res.json({
-      cwd: process.cwd(),
-      distExists: fs.existsSync(path.resolve(process.cwd(), "dist")),
-      rootFiles: fs.readdirSync(process.cwd()),
-      env: {
-        NODE_ENV: process.env.NODE_ENV,
-        APP_URL: process.env.APP_URL,
-        PORT: process.env.PORT
-      }
+      status: "development_mode",
+      timestamp: new Date().toISOString()
     });
   } catch (err: any) {
-    res.status(500).json({ error: err.message });
+    res.status(500).json({ error: "Internal error" });
   }
 });
 
@@ -1713,31 +1804,38 @@ app.get("/api/notifications", async (req, res) => {
 
 app.post("/api/auth/firebase-sync", async (req, res) => {
   try {
-    const { uid, email, displayName, photoURL, idToken } = req.body;
-    let verifiedUid = uid;
-    let verifiedEmail = email;
-    let verifiedName = displayName;
-    let verifiedPicture = photoURL;
+    const authHeader = req.headers['authorization'];
+    const bearerToken = authHeader?.startsWith('Bearer ') ? authHeader.substring(7) : null;
+    const idToken = req.body?.idToken || bearerToken;
 
-    // Cryptographic server-side verification with Firebase Admin SDK if token is provided
-    if (idToken && admin.apps.length) {
-      try {
-        const decoded = await admin.auth().verifyIdToken(idToken);
-        verifiedUid = decoded.uid;
-        verifiedEmail = decoded.email || email;
-        verifiedName = decoded.name || displayName;
-        verifiedPicture = decoded.picture || photoURL;
-        console.log(`[AUTH] Successfully verified Firebase ID Token for user: ${verifiedUid} (${verifiedEmail})`);
-      } catch (verifyErr: any) {
-        console.warn(`[AUTH WARNING] ID Token verification failed:`, verifyErr.message);
-      }
+    if (!idToken || typeof idToken !== 'string') {
+      return res.status(401).json({ error: "Authentication requires a valid Firebase ID token" });
     }
 
-    console.log(`Syncing user: ${verifiedUid} (${verifiedEmail})`);
+    if (!admin.apps.length) {
+      console.error("[AUTH ERROR] Firebase Admin not initialized");
+      return res.status(500).json({ error: "Authentication service unavailable" });
+    }
+
+    let decoded: admin.auth.DecodedIdToken;
+    try {
+      decoded = await admin.auth().verifyIdToken(idToken);
+    } catch (verifyErr: any) {
+      console.warn(`[AUTH WARNING] ID Token verification failed:`, verifyErr.message);
+      return res.status(401).json({ error: "Invalid or expired authentication token" });
+    }
+
+    // Cryptographic server-side verified identity ONLY
+    const verifiedUid = decoded.uid;
+    const verifiedEmail = decoded.email;
+    const verifiedName = decoded.name || req.body?.displayName || (verifiedEmail ? verifiedEmail.split('@')[0] : 'Farmer');
+    const verifiedPicture = decoded.picture || req.body?.photoURL || null;
+
+    console.log(`[AUTH] Successfully verified Firebase ID Token for user: ${verifiedUid} (${verifiedEmail})`);
     const sessionId = Math.random().toString(36).substring(7);
     const userData = { 
       id: verifiedUid, 
-      name: verifiedName || verifiedEmail?.split('@')[0] || 'Farmer', 
+      name: verifiedName, 
       email: verifiedEmail, 
       picture: verifiedPicture,
       lastLogin: new Date().toISOString()
@@ -1751,7 +1849,7 @@ app.post("/api/auth/firebase-sync", async (req, res) => {
     if (!existingProfile) {
       await safeSetProfile(verifiedUid, {
         id: verifiedUid,
-        name: verifiedName || verifiedEmail?.split('@')[0] || 'Farmer',
+        name: verifiedName,
         language: "English",
         preferredCrops: [],
         voiceAssistEnabled: false
@@ -1775,6 +1873,9 @@ app.post("/api/auth/firebase-sync", async (req, res) => {
 });
 
 app.post("/api/auth/demo-login", async (req, res) => {
+  if (process.env.NODE_ENV === "production") {
+    return res.status(403).json({ error: "Demo login is disabled in production" });
+  }
   try {
     const { role, customEmail } = req.body || {};
     const isDemoAdmin = role === 'admin';
@@ -1896,6 +1997,835 @@ app.post("/api/profile", async (req, res) => {
     res.json({ success: true });
   } catch (err) {
     res.status(500).json({ error: "Failed to update profile" });
+  }
+});
+
+// ===============================================================
+// AUTHENTICATION HELPER FOR KRUTHA FARM SYSTEM
+// ===============================================================
+async function getAuthenticatedUser(req: any) {
+  const sessionId = getSessionId(req);
+  let user: any = null;
+
+  if (sessionId) {
+    user = await safeGetSession(sessionId);
+  }
+
+  // Also support Authorization header Bearer token if session not found
+  if (!user && req.headers.authorization?.startsWith('Bearer ') && admin.apps.length) {
+    try {
+      const token = req.headers.authorization.split(' ')[1];
+      const decoded = await admin.auth().verifyIdToken(token);
+      user = { id: decoded.uid, email: decoded.email, name: decoded.name || 'Farmer' };
+    } catch (e) {
+      // invalid token
+    }
+  }
+
+  return user && user.id ? user : null;
+}
+
+// ===============================================================
+// KRUTHA PHASE 1: MY FARM PROFILE ENDPOINTS
+// Enforces authenticated ownership and validates all fields
+// ===============================================================
+app.get("/api/farm-profile", async (req, res) => {
+  const user = await getAuthenticatedUser(req);
+
+  if (!user || !user.id) {
+    return res.status(401).json({ success: false, error: "Please sign in to view your farm profile" });
+  }
+
+  try {
+    const farmProfile = await safeGetFarmProfile(user.id);
+    return res.json({ success: true, farmProfile: farmProfile || null });
+  } catch (err: any) {
+    console.error("[FARM PROFILE GET ERROR]:", err);
+    return res.status(500).json({ success: false, error: "Failed to load farm profile" });
+  }
+});
+
+app.post("/api/farm-profile", async (req, res) => {
+  const user = await getAuthenticatedUser(req);
+
+  if (!user || !user.id) {
+    return res.status(401).json({ success: false, error: "Please sign in to save your farm profile" });
+  }
+
+  try {
+    const {
+      farmerName,
+      state,
+      district,
+      taluk,
+      village,
+      crop,
+      farmArea,
+      cropAge,
+      irrigationType,
+      soilInfo,
+      notes
+    } = req.body || {};
+
+    // Validate Required Fields strictly
+    const missingFields: string[] = [];
+    if (!farmerName || typeof farmerName !== 'string' || !farmerName.trim()) missingFields.push('farmerName');
+    if (!state || typeof state !== 'string' || !state.trim()) missingFields.push('state');
+    if (!district || typeof district !== 'string' || !district.trim()) missingFields.push('district');
+    if (!taluk || typeof taluk !== 'string' || !taluk.trim()) missingFields.push('taluk');
+    if (!village || typeof village !== 'string' || !village.trim()) missingFields.push('village');
+    if (!crop || typeof crop !== 'string' || !crop.trim()) missingFields.push('crop');
+    if (!farmArea || typeof farmArea !== 'string' || !farmArea.trim()) missingFields.push('farmArea');
+    if (!cropAge || typeof cropAge !== 'string' || !cropAge.trim()) missingFields.push('cropAge');
+    if (!irrigationType || typeof irrigationType !== 'string' || !irrigationType.trim()) missingFields.push('irrigationType');
+
+    if (missingFields.length > 0) {
+      return res.status(400).json({
+        success: false,
+        error: `Required fields missing: ${missingFields.join(', ')}`,
+        missingFields
+      });
+    }
+
+    // Existing profile check to preserve createdAt
+    const existing = await safeGetFarmProfile(user.id);
+    const now = new Date().toISOString();
+
+    // Security: Enforce ownership with authenticated user.id. Never trust client-supplied userId!
+    const sanitizedFarmProfile = {
+      id: user.id,
+      userId: user.id,
+      farmerName: farmerName.trim(),
+      state: state.trim(),
+      district: district.trim(),
+      taluk: taluk.trim(),
+      village: village.trim(),
+      crop: crop.trim(),
+      farmArea: farmArea.trim(),
+      cropAge: cropAge.trim(),
+      irrigationType: irrigationType.trim(),
+      soilInfo: typeof soilInfo === 'string' ? soilInfo.trim() : '',
+      notes: typeof notes === 'string' ? notes.trim() : '',
+      createdAt: existing?.createdAt || now,
+      updatedAt: now
+    };
+
+    await safeSetFarmProfile(user.id, sanitizedFarmProfile);
+
+    return res.json({
+      success: true,
+      farmProfile: sanitizedFarmProfile
+    });
+  } catch (err: any) {
+    console.error("[FARM PROFILE POST ERROR]:", err);
+    return res.status(500).json({ success: false, error: "Failed to save farm profile" });
+  }
+});
+
+// ===============================================================
+// Farm Memory API Endpoints (Phase 2)
+// Strictly secured to authenticated owner and tied to user's farm profile
+// ===============================================================
+
+const VALID_EVENT_TYPES = ['problem', 'observation', 'treatment', 'action', 'follow-up', 'result'];
+const VALID_STATUSES = ['open', 'in_progress', 'resolved', 'monitoring'];
+const VALID_RESULT_STATES = ['improved', 'no_change', 'worsened', 'resolved'];
+
+const isValidResultValue = (val: any): boolean => {
+  if (val === undefined || val === null || val === '') return true;
+  if (typeof val !== 'string') return false;
+  const trimmed = val.trim();
+  const match = trimmed.match(/^\[([^\]]+)\]/);
+  if (match) {
+    return VALID_RESULT_STATES.includes(match[1].toLowerCase());
+  }
+  if (!trimmed.includes(' ')) {
+    return VALID_RESULT_STATES.includes(trimmed.toLowerCase());
+  }
+  return true;
+};
+
+const isValidDateFormat = (val: any): boolean => {
+  if (val === undefined || val === null || val === '') return true;
+  if (typeof val !== 'string') return false;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(val.trim())) return false;
+  const parts = val.trim().split('-');
+  const y = parseInt(parts[0], 10);
+  const m = parseInt(parts[1], 10);
+  const d = parseInt(parts[2], 10);
+  if (isNaN(y) || isNaN(m) || isNaN(d)) return false;
+  if (m < 1 || m > 12 || d < 1 || d > 31) return false;
+  const dateObj = new Date(val.trim());
+  return !isNaN(dateObj.getTime());
+};
+
+// 1. GET /api/farm-memory - List all memories for authenticated user chronologically
+app.get("/api/farm-memory", async (req, res) => {
+  try {
+    const user = await getAuthenticatedUser(req);
+    if (!user) {
+      return res.status(401).json({
+        success: false,
+        error: "Please sign in to view your farm memories"
+      });
+    }
+
+    const memories = await safeGetFarmMemories(user.id);
+    return res.json({
+      success: true,
+      memories
+    });
+  } catch (err: any) {
+    console.error("[FARM MEMORY GET ERROR]:", err);
+    return res.status(500).json({ success: false, error: "Failed to fetch farm memories" });
+  }
+});
+
+// 2. POST /api/farm-memory - Create a new farm memory
+app.post("/api/farm-memory", async (req, res) => {
+  try {
+    const user = await getAuthenticatedUser(req);
+    if (!user) {
+      return res.status(401).json({
+        success: false,
+        error: "Please sign in to add a farm memory"
+      });
+    }
+
+    // Verify authenticated user possesses a registered farm profile
+    const userFarmProfile = await safeGetFarmProfile(user.id);
+    if (!userFarmProfile) {
+      return res.status(400).json({
+        success: false,
+        error: "Please create a Farm Profile first before recording farm memories"
+      });
+    }
+
+    const {
+      farmId,
+      crop,
+      eventType,
+      title,
+      description,
+      photoUrl,
+      guruAdvice,
+      actionTaken,
+      treatmentUsed,
+      followUpDate,
+      status,
+      result,
+      farmerNotes
+    } = req.body || {};
+
+    // Security: Farm Memory cannot be created for another user's farm
+    if (farmId && farmId !== userFarmProfile.id) {
+      return res.status(403).json({
+        success: false,
+        error: "Cannot create Farm Memory for another user's farm"
+      });
+    }
+
+    // Input Validations
+    const missingFields: string[] = [];
+    if (!title || typeof title !== 'string' || !title.trim()) {
+      missingFields.push('title');
+    }
+    if (!eventType || typeof eventType !== 'string' || !VALID_EVENT_TYPES.includes(eventType.trim())) {
+      missingFields.push('eventType (problem, observation, treatment, action, follow-up, result)');
+    }
+    if (status && (typeof status !== 'string' || !VALID_STATUSES.includes(status.trim()))) {
+      missingFields.push('status (open, in_progress, resolved, monitoring)');
+    }
+    if (followUpDate && !isValidDateFormat(followUpDate)) {
+      missingFields.push('followUpDate (format YYYY-MM-DD)');
+    }
+    if (result && !isValidResultValue(result)) {
+      missingFields.push('result (must be one of: improved, no_change, worsened, resolved)');
+    }
+
+    if (missingFields.length > 0) {
+      return res.status(400).json({
+        success: false,
+        error: `Invalid or missing fields: ${missingFields.join(', ')}`,
+        missingFields
+      });
+    }
+
+    const id = `mem_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+    const now = new Date().toISOString();
+
+    const sanitizedMemory = {
+      id,
+      userId: user.id, // Never trust browser userId
+      farmId: userFarmProfile.id, // Strictly bound to user's farm profile
+      crop: (typeof crop === 'string' && crop.trim()) ? crop.trim() : userFarmProfile.crop,
+      eventType: eventType.trim(),
+      title: title.trim(),
+      description: typeof description === 'string' ? description.trim() : '',
+      photoUrl: typeof photoUrl === 'string' && photoUrl.trim() ? photoUrl.trim() : undefined,
+      guruAdvice: typeof guruAdvice === 'string' && guruAdvice.trim() ? guruAdvice.trim() : undefined,
+      actionTaken: typeof actionTaken === 'string' && actionTaken.trim() ? actionTaken.trim() : undefined,
+      treatmentUsed: typeof treatmentUsed === 'string' && treatmentUsed.trim() ? treatmentUsed.trim() : undefined,
+      followUpDate: typeof followUpDate === 'string' && followUpDate.trim() ? followUpDate.trim() : undefined,
+      status: (status && typeof status === 'string' && VALID_STATUSES.includes(status.trim())) ? status.trim() : 'open',
+      result: typeof result === 'string' && result.trim() ? result.trim() : undefined,
+      farmerNotes: typeof farmerNotes === 'string' && farmerNotes.trim() ? farmerNotes.trim() : undefined,
+      createdAt: now,
+      updatedAt: now
+    };
+
+    await safeSetFarmMemory(id, sanitizedMemory);
+
+    return res.status(201).json({
+      success: true,
+      memory: sanitizedMemory
+    });
+  } catch (err: any) {
+    console.error("[FARM MEMORY POST ERROR]:", err);
+    return res.status(500).json({ success: false, error: "Failed to create farm memory" });
+  }
+});
+
+// 3. PUT /api/farm-memory/:id - Update an existing farm memory
+app.put("/api/farm-memory/:id", async (req, res) => {
+  try {
+    const user = await getAuthenticatedUser(req);
+    if (!user) {
+      return res.status(401).json({
+        success: false,
+        error: "Please sign in to update farm memories"
+      });
+    }
+
+    const { id } = req.params;
+    if (!id || typeof id !== 'string' || !id.trim() || id.includes('/') || id.length > 128) {
+      return res.status(400).json({
+        success: false,
+        error: "Invalid or malformed memory ID"
+      });
+    }
+
+    const existing = await safeGetFarmMemory(id);
+    if (!existing) {
+      return res.status(404).json({
+        success: false,
+        error: "Farm memory not found"
+      });
+    }
+
+    // Security: Users must never modify another user's memories
+    if (existing.userId !== user.id) {
+      return res.status(403).json({
+        success: false,
+        error: "Access denied: cannot modify another user's farm memory"
+      });
+    }
+
+    const {
+      crop,
+      eventType,
+      title,
+      description,
+      photoUrl,
+      guruAdvice,
+      actionTaken,
+      treatmentUsed,
+      followUpDate,
+      status,
+      result,
+      farmerNotes
+    } = req.body || {};
+
+    if (eventType && (typeof eventType !== 'string' || !VALID_EVENT_TYPES.includes(eventType.trim()))) {
+      return res.status(400).json({
+        success: false,
+        error: "Invalid eventType. Allowed: problem, observation, treatment, action, follow-up, result"
+      });
+    }
+
+    if (status && (typeof status !== 'string' || !VALID_STATUSES.includes(status.trim()))) {
+      return res.status(400).json({
+        success: false,
+        error: "Invalid status. Allowed: open, in_progress, resolved, monitoring"
+      });
+    }
+
+    if (followUpDate !== undefined && followUpDate !== null && followUpDate !== '' && !isValidDateFormat(followUpDate)) {
+      return res.status(400).json({
+        success: false,
+        error: "Invalid followUpDate format. Expected YYYY-MM-DD"
+      });
+    }
+
+    if (result !== undefined && result !== null && result !== '' && !isValidResultValue(result)) {
+      return res.status(400).json({
+        success: false,
+        error: "Invalid result value. Allowed states: improved, no_change, worsened, resolved"
+      });
+    }
+
+    const updatedMemory = preserveHistoricalMemory(existing, {
+      crop: typeof crop === 'string' && crop.trim() ? crop.trim() : existing.crop,
+      eventType: eventType ? eventType.trim() : existing.eventType,
+      title: typeof title === 'string' && title.trim() ? title.trim() : existing.title,
+      description: typeof description === 'string' ? description.trim() : existing.description,
+      photoUrl: photoUrl !== undefined ? (typeof photoUrl === 'string' && photoUrl.trim() ? photoUrl.trim() : undefined) : existing.photoUrl,
+      guruAdvice: guruAdvice !== undefined ? (typeof guruAdvice === 'string' && guruAdvice.trim() ? guruAdvice.trim() : undefined) : existing.guruAdvice,
+      actionTaken: actionTaken !== undefined ? (typeof actionTaken === 'string' && actionTaken.trim() ? actionTaken.trim() : undefined) : existing.actionTaken,
+      treatmentUsed: treatmentUsed !== undefined ? (typeof treatmentUsed === 'string' && treatmentUsed.trim() ? treatmentUsed.trim() : undefined) : existing.treatmentUsed,
+      followUpDate: followUpDate !== undefined ? (typeof followUpDate === 'string' && followUpDate.trim() ? followUpDate.trim() : undefined) : existing.followUpDate,
+      status: status ? status.trim() : existing.status,
+      result: result !== undefined ? (typeof result === 'string' && result.trim() ? result.trim() : undefined) : existing.result,
+      farmerNotes: farmerNotes !== undefined ? (typeof farmerNotes === 'string' && farmerNotes.trim() ? farmerNotes.trim() : undefined) : existing.farmerNotes,
+      newFarmerNotes: req.body?.newFarmerNotes
+    });
+
+    await safeSetFarmMemory(id, updatedMemory);
+
+    return res.json({
+      success: true,
+      memory: updatedMemory
+    });
+  } catch (err: any) {
+    console.error("[FARM MEMORY PUT ERROR]:", err);
+    return res.status(500).json({ success: false, error: "Failed to update farm memory" });
+  }
+});
+
+// 4. DELETE /api/farm-memory/:id - Delete an existing farm memory
+app.delete("/api/farm-memory/:id", async (req, res) => {
+  try {
+    const user = await getAuthenticatedUser(req);
+    if (!user) {
+      return res.status(401).json({
+        success: false,
+        error: "Please sign in to delete farm memories"
+      });
+    }
+
+    const { id } = req.params;
+    const existing = await safeGetFarmMemory(id);
+    if (!existing) {
+      return res.status(404).json({
+        success: false,
+        error: "Farm memory not found"
+      });
+    }
+
+    // Security: Users must never delete another user's memories
+    if (existing.userId !== user.id) {
+      return res.status(403).json({
+        success: false,
+        error: "Access denied: cannot delete another user's farm memory"
+      });
+    }
+
+    await safeDeleteFarmMemory(id);
+
+    return res.json({
+      success: true,
+      message: "Farm memory deleted successfully"
+    });
+  } catch (err: any) {
+    console.error("[FARM MEMORY DELETE ERROR]:", err);
+    return res.status(500).json({ success: false, error: "Failed to delete farm memory" });
+  }
+});
+
+// ===============================================================
+// KRUTHA PHASE 6A: SOIL INTELLIGENCE FOUNDATION ENDPOINTS
+// Strictly authenticated, owner-isolated, zero-fabrication soil data API.
+// ===============================================================
+
+// 1. GET /api/soil - List verified soil records for authenticated user
+app.get("/api/soil", async (req, res) => {
+  try {
+    const user = await getAuthenticatedUser(req);
+    if (!user) {
+      return res.status(401).json({
+        success: false,
+        error: "Please sign in to view your soil records"
+      });
+    }
+
+    const farmId = typeof req.query.farmId === 'string' && req.query.farmId.trim() ? req.query.farmId.trim() : undefined;
+    const soilRecords = await safeGetSoilRecords(user.id, farmId);
+
+    return res.json({
+      success: true,
+      soilRecords
+    });
+  } catch (err: any) {
+    console.error("[SOIL GET ERROR]:", err);
+    return res.status(500).json({ success: false, error: "Failed to load soil records" });
+  }
+});
+
+// 2. POST /api/soil - Create a new verified soil record
+app.post("/api/soil", async (req, res) => {
+  try {
+    const user = await getAuthenticatedUser(req);
+    if (!user) {
+      return res.status(401).json({
+        success: false,
+        error: "Please sign in to save soil records"
+      });
+    }
+
+    // Strict input validation
+    const validation = validateSoilRecordInput(req.body, false);
+    if (!validation.isValid || !validation.sanitized) {
+      return res.status(400).json({
+        success: false,
+        error: validation.error || "Invalid soil record data",
+        field: validation.field
+      });
+    }
+
+    const sanitized = validation.sanitized;
+
+    // Farm Ownership Verification:
+    // Verify that the target farmId belongs to the authenticated user
+    const userFarmProfile = await safeGetFarmProfile(user.id);
+    if (!userFarmProfile) {
+      return res.status(403).json({
+        success: false,
+        error: "You must create a farm profile in 'My Farm' before recording soil tests"
+      });
+    }
+
+    // The farmId must either equal userFarmProfile.id or the user's ID
+    const userFarmId = userFarmProfile.id || user.id;
+    if (sanitized.farmId !== userFarmId && sanitized.farmId !== user.id) {
+      return res.status(403).json({
+        success: false,
+        error: "Access denied: you do not own the specified farm"
+      });
+    }
+
+    // Build immutable soil record with raw values preserved
+    const recordId = `soil_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
+    const newRecord = buildSoilRecord(recordId, user.id, sanitized.farmId!, sanitized);
+
+    await safeSetSoilRecord(recordId, newRecord);
+
+    return res.status(201).json({
+      success: true,
+      soilRecord: newRecord
+    });
+  } catch (err: any) {
+    console.error("[SOIL POST ERROR]:", err);
+    return res.status(500).json({ success: false, error: "Failed to create soil record" });
+  }
+});
+
+// 3. GET /api/soil/:id - Retrieve a single soil record by ID
+app.get("/api/soil/:id", async (req, res) => {
+  try {
+    const user = await getAuthenticatedUser(req);
+    if (!user) {
+      return res.status(401).json({
+        success: false,
+        error: "Please sign in to view soil records"
+      });
+    }
+
+    const { id } = req.params;
+    const record = await safeGetSoilRecord(id);
+
+    if (!record) {
+      return res.status(404).json({
+        success: false,
+        error: "Soil record not found"
+      });
+    }
+
+    // Owner isolation: Users must NEVER read another farmer's soil records
+    if (record.userId !== user.id) {
+      return res.status(403).json({
+        success: false,
+        error: "Access denied: you do not own this soil record"
+      });
+    }
+
+    return res.json({
+      success: true,
+      soilRecord: record
+    });
+  } catch (err: any) {
+    console.error("[SOIL GET BY ID ERROR]:", err);
+    return res.status(500).json({ success: false, error: "Failed to load soil record" });
+  }
+});
+
+// 4. PUT /api/soil/:id - Update an existing soil record
+app.put("/api/soil/:id", async (req, res) => {
+  try {
+    const user = await getAuthenticatedUser(req);
+    if (!user) {
+      return res.status(401).json({
+        success: false,
+        error: "Please sign in to update soil records"
+      });
+    }
+
+    const { id } = req.params;
+    const existing = await safeGetSoilRecord(id);
+
+    if (!existing) {
+      return res.status(404).json({
+        success: false,
+        error: "Soil record not found"
+      });
+    }
+
+    // Owner isolation
+    if (existing.userId !== user.id) {
+      return res.status(403).json({
+        success: false,
+        error: "Access denied: you do not own this soil record"
+      });
+    }
+
+    // Strict validation of update fields
+    const validation = validateSoilRecordInput(req.body, true);
+    if (!validation.isValid || !validation.sanitized) {
+      return res.status(400).json({
+        success: false,
+        error: validation.error || "Invalid soil record update data",
+        field: validation.field
+      });
+    }
+
+    const sanitized = validation.sanitized;
+
+    // If farmId is being changed, verify ownership of the new farm
+    if (sanitized.farmId && sanitized.farmId !== existing.farmId) {
+      const userFarmProfile = await safeGetFarmProfile(user.id);
+      const userFarmId = userFarmProfile?.id || user.id;
+      if (!userFarmProfile || (sanitized.farmId !== userFarmId && sanitized.farmId !== user.id)) {
+        return res.status(403).json({
+          success: false,
+          error: "Access denied: you do not own the target farm"
+        });
+      }
+    }
+
+    const updatedRecord = buildSoilRecord(
+      existing.id,
+      user.id,
+      sanitized.farmId || existing.farmId,
+      sanitized,
+      existing
+    );
+
+    await safeSetSoilRecord(existing.id, updatedRecord);
+
+    return res.json({
+      success: true,
+      soilRecord: updatedRecord
+    });
+  } catch (err: any) {
+    console.error("[SOIL PUT ERROR]:", err);
+    return res.status(500).json({ success: false, error: "Failed to update soil record" });
+  }
+});
+
+// 5. DELETE /api/soil/:id - Delete an existing soil record
+app.delete("/api/soil/:id", async (req, res) => {
+  try {
+    const user = await getAuthenticatedUser(req);
+    if (!user) {
+      return res.status(401).json({
+        success: false,
+        error: "Please sign in to delete soil records"
+      });
+    }
+
+    const { id } = req.params;
+    const existing = await safeGetSoilRecord(id);
+
+    if (!existing) {
+      return res.status(404).json({
+        success: false,
+        error: "Soil record not found"
+      });
+    }
+
+    // Owner isolation
+    if (existing.userId !== user.id) {
+      return res.status(403).json({
+        success: false,
+        error: "Access denied: cannot delete another user's soil record"
+      });
+    }
+
+    await safeDeleteSoilRecord(id);
+
+    return res.json({
+      success: true,
+      message: "Soil record deleted successfully"
+    });
+  } catch (err: any) {
+    console.error("[SOIL DELETE ERROR]:", err);
+    return res.status(500).json({ success: false, error: "Failed to delete soil record" });
+  }
+});
+
+// 6. GET /api/soil/:id/interpretation - Deterministic interpretation of a verified soil record
+app.get("/api/soil/:id/interpretation", async (req, res) => {
+  try {
+    const user = await getAuthenticatedUser(req);
+    if (!user) {
+      return res.status(401).json({
+        success: false,
+        error: "Please sign in to view soil interpretation"
+      });
+    }
+
+    const { id } = req.params;
+    const record = await safeGetSoilRecord(id);
+
+    if (!record) {
+      return res.status(404).json({
+        success: false,
+        error: "Soil record not found"
+      });
+    }
+
+    // Owner isolation: Users must NEVER interpret another farmer's soil records
+    if (record.userId !== user.id) {
+      return res.status(403).json({
+        success: false,
+        error: "Access denied: you do not own this soil record"
+      });
+    }
+
+    // Retrieve associated farm profile if available for crop/soil context
+    let farmProfile: any = null;
+    try {
+      farmProfile = await safeGetFarmProfile(user.id);
+    } catch (e) {
+      console.warn("[SOIL INTERPRETATION] Could not load farm profile for user", user.id, e);
+    }
+
+    // Call deterministic interpretation engine
+    const interpretation = interpretSoilRecord(record, {
+      farmProfile: farmProfile || null
+    });
+
+    return res.json({
+      success: true,
+      interpretation
+    });
+  } catch (err: any) {
+    console.error("[SOIL INTERPRETATION GET ERROR]:", err);
+    return res.status(500).json({
+      success: false,
+      error: "Failed to generate soil interpretation"
+    });
+  }
+});
+
+// ===============================================================
+// KRUTHA PHASE 8C: DETERMINISTIC DAILY FARM INTELLIGENCE ENDPOINT
+// Strictly authenticated, read-only, zero AI, zero writes, zero external calls
+// ===============================================================
+app.get("/api/daily-intelligence", async (req, res) => {
+  try {
+    const user = await getAuthenticatedUser(req);
+    if (!user || !user.id) {
+      return res.status(401).json({
+        success: false,
+        error: "Please sign in to view daily farm intelligence"
+      });
+    }
+
+    // Cross-user access prevention: Reject attempts to query another user's intelligence
+    if (req.query.userId && req.query.userId !== user.id) {
+      return res.status(403).json({
+        success: false,
+        error: "Access denied: cannot request another user's intelligence"
+      });
+    }
+
+    const referenceDate = typeof req.query.referenceDate === 'string'
+      ? req.query.referenceDate
+      : undefined;
+
+    const intelligence = await getDailyIntelligenceForUser({
+      userId: user.id,
+      referenceDate,
+      dataLoader: {
+        getFarmProfile: (uid) => safeGetFarmProfile(uid),
+        getFarmMemories: (uid) => safeGetFarmMemories(uid),
+      }
+    });
+
+    // Phase 8E.1: Optionally obtain verified Mandi market context
+    // Completely isolated from core intelligence: failure never crashes Daily Intelligence
+    let marketData: DailyFarmMarketData = {
+      available: false,
+      reason: 'VERIFIED_PRICE_UNAVAILABLE'
+    };
+
+    let farmProfile: any = null;
+    try {
+      farmProfile = await safeGetFarmProfile(user.id);
+    } catch (profErr) {
+      console.warn("[DAILY INTELLIGENCE] Farm profile load warning:", profErr);
+    }
+
+    try {
+      const clientIp = (req.ip || req.socket?.remoteAddress || '127.0.0.1') as string;
+      marketData = await getDailyFarmMarketContext({
+        profile: farmProfile,
+        clientIp,
+        firestoreCacheCollection: getMandiCacheCol,
+      });
+    } catch (mandiErr) {
+      console.warn("[DAILY INTELLIGENCE] Mandi market integration error:", mandiErr);
+      marketData = {
+        available: false,
+        reason: 'MANDI_SERVICE_ERROR'
+      };
+    }
+
+    // Phase 8E.2: Optionally obtain verified Soil context
+    // Completely isolated from core intelligence and Mandi: failure never crashes Daily Intelligence
+    let soilData: DailyFarmSoilData = {
+      available: false,
+      reason: 'NO_SOIL_RECORDS'
+    };
+
+    try {
+      soilData = await getDailyFarmSoilContext({
+        userId: user.id,
+        profile: farmProfile,
+        soilRecordsLoader: (uid, fid) => safeGetSoilRecords(uid, fid),
+      });
+    } catch (soilErr) {
+      console.warn("[DAILY INTELLIGENCE] Soil integration error:", soilErr);
+      soilData = {
+        available: false,
+        reason: 'SOIL_SERVICE_ERROR'
+      };
+    }
+
+    return res.json({
+      success: true,
+      data: {
+        ...intelligence,
+        market: marketData,
+        soil: soilData,
+      }
+    });
+  } catch (err: any) {
+    console.error("[DAILY INTELLIGENCE GET ERROR]:", err);
+    return res.status(500).json({
+      success: false,
+      error: "Failed to generate daily farm intelligence"
+    });
   }
 });
 

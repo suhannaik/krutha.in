@@ -2,6 +2,7 @@ import { openDB, DBSchema, IDBPDatabase } from 'idb';
 
 export interface QueuedChatItem {
   id: string;
+  userId?: string;
   prompt: string;
   imageDataUri?: string;
   timestamp: number;
@@ -13,6 +14,7 @@ export interface KruthaDB extends DBSchema {
     key: string;
     value: {
       id: string;
+      userId?: string;
       role: 'user' | 'model';
       text: string;
       imageUri?: string;
@@ -25,6 +27,7 @@ export interface KruthaDB extends DBSchema {
     key: string;
     value: {
       id: string;
+      userId?: string;
       imageBlob: Blob;
       diagnosis: string;
       confidence: number;
@@ -42,7 +45,8 @@ export interface KruthaDB extends DBSchema {
 export const DB_NAME = 'krutha-offline-db';
 export const DB_VERSION = 2;
 
-export const dbPromise: Promise<IDBPDatabase<KruthaDB>> = openDB<KruthaDB>(DB_NAME, DB_VERSION, {
+export const dbPromise: Promise<IDBPDatabase<KruthaDB>> = typeof indexedDB !== 'undefined'
+  ? openDB<KruthaDB>(DB_NAME, DB_VERSION, {
   upgrade(db, oldVersion, newVersion, transaction) {
     // 1. Ensure 'chat_messages' store exists with its index
     if (!db.objectStoreNames.contains('chat_messages')) {
@@ -71,7 +75,7 @@ export const dbPromise: Promise<IDBPDatabase<KruthaDB>> = openDB<KruthaDB>(DB_NA
   blocking() {
     console.warn('[IndexedDB] Database connection blocking a newer version upgrade.');
   },
-});
+}) : new Promise<IDBPDatabase<KruthaDB>>(() => {});
 
 export const getDB = async (): Promise<IDBPDatabase<KruthaDB>> => {
   return dbPromise;
@@ -80,6 +84,7 @@ export const getDB = async (): Promise<IDBPDatabase<KruthaDB>> => {
 // Helper functions for convenient offline operations
 export async function saveChatMessage(message: {
   id: string;
+  userId?: string;
   role: 'user' | 'model';
   text: string;
   imageUri?: string;
@@ -93,9 +98,27 @@ export async function saveChatMessage(message: {
   });
 }
 
-export async function getAllChatMessages() {
+export async function getAllChatMessages(userId?: string) {
   const db = await dbPromise;
-  return db.getAllFromIndex('chat_messages', 'by-timestamp');
+  const messages = await db.getAllFromIndex('chat_messages', 'by-timestamp');
+  if (userId) {
+    return messages.filter(m => m.userId === userId);
+  }
+  return messages;
+}
+
+export async function clearChatMessagesForUser(userId: string) {
+  if (!userId) return;
+  const db = await dbPromise;
+  const tx = db.transaction('chat_messages', 'readwrite');
+  const store = tx.objectStore('chat_messages');
+  const all = await store.getAll();
+  for (const m of all) {
+    if (m.userId === userId || !m.userId) {
+      await store.delete(m.id);
+    }
+  }
+  await tx.done;
 }
 
 export async function saveDiseaseScan(scan: {

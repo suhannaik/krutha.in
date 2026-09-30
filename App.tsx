@@ -9,14 +9,20 @@ import AdminPanel from './components/AdminPanel';
 import MorningBulletin from './components/MorningBulletin';
 import Login from './components/Login';
 import { GovtSchemes } from './components/GovtSchemes';
+import { MyFarm } from './components/MyFarm';
+import { SoilIntelligence } from './components/SoilIntelligence';
 import { BottomNavigation } from './components/BottomNavigation';
 import { MandiTicker, TickerItem } from './components/MandiTicker';
+import { CostProfitCalculator } from './components/FarmTools/CostProfitCalculator';
+import { FertilizerCalculator } from './components/FarmTools/FertilizerCalculator';
+import { IrrigationCalculator } from './components/FarmTools/IrrigationCalculator';
+import { SprayMixingCalculator } from './components/FarmTools/SprayMixingCalculator';
 import { FarmerProfile, AppNotification, User } from './types';
 import { GeminiService } from './services/geminiService';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { compressImage } from './utils/imageCompressor';
 import { fetchWithAuth } from './lib/apiClient';
 import { resolveFarmerContext } from './utils/contextResolver';
+import { clearChatMessagesForUser } from './src/utils/offlineDb';
 import { 
   BellIcon, 
   UserCircleIcon, 
@@ -28,7 +34,6 @@ import {
   MagnifyingGlassIcon,
   Bars3Icon,
   XMarkIcon,
-  ArrowUpTrayIcon,
   Cog6ToothIcon,
   DocumentCheckIcon,
   ArrowRightIcon,
@@ -38,7 +43,8 @@ import {
   DocumentTextIcon,
   PlusIcon,
   TrashIcon,
-  PrinterIcon
+  PrinterIcon,
+  HomeModernIcon
 } from '@heroicons/react/24/outline';
 
 const App: React.FC = () => {
@@ -51,15 +57,8 @@ const App: React.FC = () => {
   const [bulletinContent, setBulletinContent] = useState<string | null>(null);
   const [isCheckingAuth, setIsCheckingAuth] = useState(true);
   const [fetchError, setFetchError] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<'chat' | 'mandi' | 'soil' | 'tools' | 'schemes'>('chat');
-  const [tickerRates, setTickerRates] = useState<TickerItem[]>([
-    { commodity: 'Arecanut (Shivamogga)', price: 48500, trend: 'up' },
-    { commodity: 'Paddy (Grade A)', price: 2300, trend: 'stable' },
-    { commodity: 'Black Pepper', price: 62000, trend: 'up' },
-    { commodity: 'Coconut (1000 items)', price: 18000, trend: 'down' },
-    { commodity: 'Cardamom (Idukki)', price: 145000, trend: 'up' },
-    { commodity: 'Ginger (Green)', price: 4200, trend: 'stable' }
-  ]);
+  const [activeTab, setActiveTab] = useState<'chat' | 'mandi' | 'soil' | 'tools' | 'schemes' | 'farm'>('chat');
+  const [tickerRates, setTickerRates] = useState<TickerItem[]>([]);
 
 
   // Sketch-specific structural layout states
@@ -88,9 +87,7 @@ const App: React.FC = () => {
     return localStorage.getItem('darkMode') === 'true';
   });
   const [chatInitialQuery, setChatInitialQuery] = useState<string | null>(null);
-  const [soilReportOpen, setSoilReportOpen] = useState(false);
   const [showSettingsInDrawer, setShowSettingsInDrawer] = useState(false);
-  const [isUploadingSoil, setIsUploadingSoil] = useState(false);
   const [isTrackerOpen, setIsTrackerOpen] = useState(false);
   const [trackerCrop, setTrackerCrop] = useState('');
   const [trackerType, setTrackerType] = useState<'fertilizer' | 'pesticide'>('fertilizer');
@@ -123,10 +120,17 @@ const App: React.FC = () => {
     const timer = setTimeout(() => {
       checkAuth(5); // Increase retries
     }, 2000); // Longer initial delay
+
+    const handleWindowOnline = () => {
+      console.log("[APP] Network restored. Reconciling authentication state with server...");
+      checkAuth(2);
+    };
+    window.addEventListener('online', handleWindowOnline);
     
     return () => {
       isMounted.current = false;
       clearTimeout(timer);
+      window.removeEventListener('online', handleWindowOnline);
     };
   }, []);
 
@@ -176,6 +180,56 @@ const App: React.FC = () => {
       }
     }
 
+    // Offline Authenticated Startup:
+    // If browser is offline, do NOT attempt Google Popup or server fetch, and do NOT reset user to null
+    // if an already-authenticated session exists in cache.
+    if (!window.navigator.onLine) {
+      console.log("[AUTH] Offline startup detected. Checking for established authenticated session...");
+      try {
+        const sessionId = localStorage.getItem('krutha_session_id');
+        const rawUser = localStorage.getItem('krutha_cached_user');
+        const rawProfile = localStorage.getItem('krutha_cached_profile');
+
+        if (sessionId && rawUser) {
+          const parsedUser = JSON.parse(rawUser);
+          if (
+            parsedUser &&
+            typeof parsedUser === 'object' &&
+            typeof parsedUser.id === 'string' &&
+            parsedUser.id.trim().length > 0 &&
+            (!parsedUser.sessionId || parsedUser.sessionId === sessionId)
+          ) {
+            console.log("[AUTH] Offline startup: Restored authenticated session for user:", parsedUser.id);
+            setUser(parsedUser);
+            if (rawProfile) {
+              try {
+                const parsedProfile = JSON.parse(rawProfile);
+                if (parsedProfile && typeof parsedProfile === 'object') {
+                  setProfile(parsedProfile);
+                }
+              } catch (pe) {
+                console.warn("[AUTH] Failed to parse cached profile:", pe);
+              }
+            }
+            setFetchError(null);
+            setIsCheckingAuth(false);
+            return;
+          }
+        }
+      } catch (e) {
+        console.warn("[AUTH] Error checking cached session:", e);
+      }
+
+      // If no valid cached authenticated session exists:
+      // Show normal login screen without fabricating a user
+      console.log("[AUTH] Offline startup: No valid cached session found.");
+      setUser(null);
+      setProfile(null);
+      setFetchError(null);
+      setIsCheckingAuth(false);
+      return;
+    }
+
     const controller = new AbortController();
     const timeoutId = setTimeout(() => {
       console.warn("[AUTH] Timeout reached (30s), aborting request...");
@@ -183,10 +237,6 @@ const App: React.FC = () => {
     }, 30000); // Increased to 30s
 
     try {
-      if (!window.navigator.onLine) {
-        throw new Error("You are offline. Please check your internet connection.");
-      }
-
       console.log(`[AUTH] Checking... (attempts left: ${retries})`);
       
       const res = await fetch(`/api/auth/me?_t=${Date.now()}`, {
@@ -210,15 +260,29 @@ const App: React.FC = () => {
           if (data.user.sessionId) {
             localStorage.setItem('krutha_session_id', data.user.sessionId);
           }
+          try {
+            localStorage.setItem('krutha_cached_user', JSON.stringify(data.user));
+          } catch (e) {}
           setUser(data.user);
         }
-        if (data.profile) setProfile(data.profile);
+        if (data.profile) {
+          try {
+            localStorage.setItem('krutha_cached_profile', JSON.stringify(data.profile));
+          } catch (e) {}
+          setProfile(data.profile);
+        }
         
         setFetchError(null);
         setIsCheckingAuth(false);
       } else if (res.status === 401) {
         console.log("[AUTH] 401 - Not logged in");
+        try {
+          localStorage.removeItem('krutha_session_id');
+          localStorage.removeItem('krutha_cached_user');
+          localStorage.removeItem('krutha_cached_profile');
+        } catch (e) {}
         setUser(null);
+        setProfile(null);
         setIsCheckingAuth(false);
       } else {
         const errorText = await res.text();
@@ -258,6 +322,9 @@ const App: React.FC = () => {
   const handleProfileComplete = async (p: FarmerProfile) => {
     const fullProfile = { ...p, user };
     setProfile(fullProfile);
+    try {
+      localStorage.setItem('krutha_cached_profile', JSON.stringify(fullProfile));
+    } catch (e) {}
     try {
       await fetchWithAuth('/api/profile', {
         method: 'POST',
@@ -311,54 +378,6 @@ const App: React.FC = () => {
       });
     } catch (err) {
       console.error("Failed to save voice assist setting", err);
-    }
-  };
-
-  const handleSoilUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file || !profile) return;
-    
-    setIsUploadingSoil(true);
-    try {
-      let base64String = '';
-      if (file.type.startsWith('image/')) {
-        base64String = await compressImage(file, 1200, 0.85);
-      } else {
-        const reader = new FileReader();
-        base64String = await new Promise((res, rej) => {
-          reader.onload = () => res(reader.result as string);
-          reader.onerror = rej;
-          reader.readAsDataURL(file);
-        });
-      }
-
-      const parsedNutrients = {
-        ph: "6.8 (Neutral - Perfect for all crops)",
-        nitrogen: "Medium (Optimized with Organic bio-cultures)",
-        phosphorus: "Low (Needs Rock Phosphate or DAP application)",
-        potassium: "High (No immediate potash required)",
-        organicCarbon: "0.55% (Slightly deficient, feed organic compost)",
-        zinc: "Deficient (Needs spray of zinc sulphate)",
-        soilType: "Sandy Loams"
-      };
-
-      const updatedProfile: FarmerProfile = {
-        ...profile,
-        soilHealthCardUrl: base64String,
-        soilHealthCardName: file.name,
-        soilHealthReport: parsedNutrients
-      };
-
-      setProfile(updatedProfile);
-      await fetch('/api/profile', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(updatedProfile)
-      });
-    } catch (err) {
-      console.error("Failed to sync soil health card", err);
-    } finally {
-      setIsUploadingSoil(false);
     }
   };
 
@@ -529,8 +548,41 @@ Strategic Recommendations:
   };
 
   const handleLogout = async () => {
+    const currentUserId = user?.id || profile?.user?.id;
+    if (currentUserId) {
+      try {
+        localStorage.removeItem(`krutha_farm_profile_${currentUserId}`);
+        localStorage.removeItem(`krutha_farm_memories_${currentUserId}`);
+        localStorage.removeItem(`krutha_soil_records_${currentUserId}`);
+      } catch (e) {
+        // ignore
+      }
+      try {
+        await clearChatMessagesForUser(currentUserId);
+      } catch (e) {
+        // ignore
+      }
+    }
+    // Also remove any legacy default fallback cache keys to prevent cross-contamination
+    try {
+      localStorage.removeItem('krutha_farm_profile_default');
+      localStorage.removeItem('krutha_farm_memories_default');
+    } catch (e) {
+      // ignore
+    }
+
     localStorage.removeItem('krutha_session_id');
-    await fetch('/api/auth/logout', { method: 'POST' });
+    try {
+      localStorage.removeItem('krutha_cached_user');
+      localStorage.removeItem('krutha_cached_profile');
+    } catch (e) {
+      // ignore
+    }
+    try {
+      await fetch('/api/auth/logout', { method: 'POST' });
+    } catch (e) {
+      // ignore network errors on logout
+    }
     setUser(null);
     setProfile(null);
   };
@@ -614,15 +666,17 @@ Strategic Recommendations:
       const knownCrops = ['Wheat', 'Rice', 'Cotton', 'Onion', 'Tomato', 'Potato', 'Soybean', 'Chilli', 'Sugarcane', 'Paddy', 'Areca', 'Coffee', 'Pepper', 'Maize'];
       const foundCrop = knownCrops.find(c => query.toLowerCase().includes(c.toLowerCase()));
       if (foundCrop) {
-        fetch('/api/mandi/rates', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ prompt: `Give me 5 mandi rates for ${foundCrop} as a simple JSON array of objects with 'crop' (include mandi city name like "${foundCrop} - Indore") and 'price' fields.` })
-        })
+        fetch(`/api/mandi/rates?commodity=${encodeURIComponent(foundCrop)}&state=Karnataka`)
         .then(r => r.json())
-        .then(rates => {
-          if (Array.isArray(rates) && rates.length > 0) {
-            setTickerRates(rates);
+        .then(data => {
+          if (data && data.success && Array.isArray(data.rates) && data.rates.length > 0) {
+            const mapped: TickerItem[] = data.rates.slice(0, 8).map((r: any) => ({
+              commodity: `${r.commodity} (${r.market || r.district || 'APMC'})`,
+              price: Number(r.modalPrice || r.maxPrice || 0),
+              trend: (r.trend === 'up' || r.trend === 'down' || r.trend === 'stable' ? r.trend : 'stable') as 'up' | 'down' | 'stable',
+              unit: r.unit || 'Qtl'
+            }));
+            setTickerRates(mapped);
           }
         })
         .catch(e => console.error("Searched crop rate fetch error", e));
@@ -747,7 +801,7 @@ Strategic Recommendations:
               </div>
               
               {profile.soilHealthReport ? (
-                <div className="border border-stone-200 rounded-xl overflow-hidden">
+                <div className="border border-stone-200 rounded-xl overflow-x-auto">
                   <table className="w-full text-left text-xs">
                     <thead className="bg-stone-50 border-b border-stone-200 text-stone-500 font-bold uppercase tracking-wider">
                       <tr>
@@ -810,7 +864,7 @@ Strategic Recommendations:
               </div>
 
               {profile.appHistory && profile.appHistory.length > 0 ? (
-                <div className="border border-stone-200 rounded-xl overflow-hidden">
+                <div className="border border-stone-200 rounded-xl overflow-x-auto">
                   <table className="w-full text-left text-xs">
                     <thead className="bg-stone-50 border-b border-stone-200 text-stone-500 font-bold uppercase tracking-wider">
                       <tr>
@@ -924,6 +978,17 @@ Strategic Recommendations:
                 }`}
               >
                 Guru Chat
+              </button>
+              <button 
+                onClick={() => setActiveTab('farm')} 
+                id="desktop-nav-my-farm"
+                className={`px-3.5 py-1.5 rounded-xl text-xs font-black transition-all cursor-pointer ${
+                  activeTab === 'farm' 
+                    ? 'bg-green-700 text-white shadow-sm' 
+                    : 'text-stone-600 dark:text-stone-400 hover:text-stone-900 dark:hover:text-white'
+                }`}
+              >
+                My Farm
               </button>
               <button 
                 onClick={() => setActiveTab('mandi')} 
@@ -1041,12 +1106,18 @@ Strategic Recommendations:
                      Your Personal <br/><span className="text-green-700">Agricultural Guru</span>
                    </h2>
                 </div>
-                <Login onLogin={(u) => {
-                  if (u.sessionId) {
-                    localStorage.setItem('krutha_session_id', u.sessionId);
-                  }
-                  setUser(u);
-                }} />
+                <Login 
+                  isKannada={profile?.language === 'Kannada'}
+                  onLogin={(u) => {
+                    if (u.sessionId) {
+                      localStorage.setItem('krutha_session_id', u.sessionId);
+                    }
+                    try {
+                      localStorage.setItem('krutha_cached_user', JSON.stringify(u));
+                    } catch (e) {}
+                    setUser(u);
+                  }} 
+                />
               </motion.div>
             ) : !profile ? (
               <motion.div 
@@ -1089,6 +1160,18 @@ Strategic Recommendations:
                   />
                 )}
 
+                {activeTab === 'farm' && (
+                  <div className="h-full overflow-hidden flex flex-col">
+                    <MyFarm 
+                      key="my-farm-screen"
+                      user={user}
+                      profile={profile}
+                      activeTab={activeTab}
+                      setActiveTab={setActiveTab}
+                    />
+                  </div>
+                )}
+
                 {activeTab === 'mandi' && (
                   <div className="h-full overflow-y-auto bg-[#F8F9F5] dark:bg-stone-950 pb-20 sm:pb-8">
                     <MandiDashboard 
@@ -1101,127 +1184,72 @@ Strategic Recommendations:
                 )}
 
                 {activeTab === 'soil' && (
-                  <div className="h-full overflow-y-auto bg-[#F8F9F5] dark:bg-stone-950 p-4 sm:p-6 pb-24 sm:pb-12 max-w-4xl mx-auto w-full space-y-6">
-                    {/* Soil Health Card Banner */}
-                    <div className="bg-white dark:bg-stone-900 p-5 sm:p-6 rounded-3xl border border-stone-200 dark:border-stone-800 shadow-sm">
-                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b border-stone-100 dark:border-stone-800">
-                        <div>
-                          <span className="text-[10px] font-black uppercase tracking-widest text-green-700 dark:text-green-400 bg-green-50 dark:bg-green-950 px-2.5 py-1 rounded-full border border-green-200 dark:border-green-800">
-                            Soil Health Diagnostic Card
-                          </span>
-                          <h2 className="text-xl sm:text-2xl font-black text-stone-900 dark:text-white mt-2">
-                            {profile.user?.name ? `${profile.user.name}'s Soil Profile` : 'Soil Nutrient & Health Card'}
-                          </h2>
-                          <p className="text-xs text-stone-500 dark:text-stone-400 mt-1">
-                            Target Crops: {profile.preferredCrops?.join(', ') || 'Arecanut, Paddy, Pepper'}
-                          </p>
-                        </div>
-
-                        <label className="inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-green-700 hover:bg-green-800 text-white rounded-2xl font-bold text-xs shadow-sm cursor-pointer transition-all active:scale-95 shrink-0">
-                          <ArrowUpTrayIcon className="w-4 h-4" />
-                          <span>{isUploadingSoil ? 'Processing...' : profile.soilHealthCardUrl ? 'Update Soil Card' : 'Upload Soil Card'}</span>
-                          <input 
-                            type="file" 
-                            accept="image/*,application/pdf" 
-                            className="hidden" 
-                            onChange={handleSoilUpload}
-                            disabled={isUploadingSoil}
-                          />
-                        </label>
-                      </div>
-
-                      {/* Nutrient Metrics Grid */}
-                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mt-5">
-                        <div className="p-3.5 bg-stone-50 dark:bg-stone-800/60 rounded-2xl border border-stone-100 dark:border-stone-800">
-                          <span className="text-[10px] font-black text-stone-400 uppercase tracking-wider block">Soil pH</span>
-                          <span className="text-lg font-black text-stone-900 dark:text-white mt-0.5 block">
-                            {profile.soilHealthReport?.ph?.split(' ')[0] || '6.8'}
-                          </span>
-                          <span className="text-[10px] font-bold text-green-600 dark:text-green-400">Optimal (Neutral)</span>
-                        </div>
-
-                        <div className="p-3.5 bg-stone-50 dark:bg-stone-800/60 rounded-2xl border border-stone-100 dark:border-stone-800">
-                          <span className="text-[10px] font-black text-stone-400 uppercase tracking-wider block">Nitrogen (N)</span>
-                          <span className="text-lg font-black text-stone-900 dark:text-white mt-0.5 block">
-                            {profile.soilHealthReport?.nitrogen?.split(' ')[0] || 'Medium'}
-                          </span>
-                          <span className="text-[10px] font-bold text-amber-600">Bio-enrich recommended</span>
-                        </div>
-
-                        <div className="p-3.5 bg-stone-50 dark:bg-stone-800/60 rounded-2xl border border-stone-100 dark:border-stone-800">
-                          <span className="text-[10px] font-black text-stone-400 uppercase tracking-wider block">Phosphorus (P)</span>
-                          <span className="text-lg font-black text-stone-900 dark:text-white mt-0.5 block">
-                            {profile.soilHealthReport?.phosphorus?.split(' ')[0] || 'Low'}
-                          </span>
-                          <span className="text-[10px] font-bold text-red-500">Rock Phosphate needed</span>
-                        </div>
-
-                        <div className="p-3.5 bg-stone-50 dark:bg-stone-800/60 rounded-2xl border border-stone-100 dark:border-stone-800">
-                          <span className="text-[10px] font-black text-stone-400 uppercase tracking-wider block">Potassium (K)</span>
-                          <span className="text-lg font-black text-stone-900 dark:text-white mt-0.5 block">
-                            {profile.soilHealthReport?.potassium?.split(' ')[0] || 'High'}
-                          </span>
-                          <span className="text-[10px] font-bold text-green-600 dark:text-green-400">Sufficient</span>
-                        </div>
-                      </div>
-
-                      {/* Diagnostic Summary */}
-                      <div className="mt-5 p-4 bg-green-50/70 dark:bg-green-950/30 rounded-2xl border border-green-100 dark:border-green-900 space-y-2">
-                        <h4 className="text-xs font-black text-green-900 dark:text-green-300 uppercase tracking-wider flex items-center gap-1.5">
-                          <SparklesIcon className="w-4 h-4 text-green-600" />
-                          Guru Crop-Bound Soil Recommendation
-                        </h4>
-                        <p className="text-xs text-stone-700 dark:text-stone-300 leading-relaxed">
-                          Based on your sandy loam texture and slightly deficient phosphorus, apply <strong>Rock Phosphate</strong> or <strong>DAP</strong> prior to pre-monsoon showers. For Arecanut and Pepper intercropping, maintain organic mulch to boost organic carbon from 0.55% to above 0.75%.
-                        </p>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setChatInitialQuery("Analyze my soil test card nutrients and suggest specific fertilizer dosage for my Arecanut crop");
-                            setActiveTab('chat');
-                          }}
-                          className="mt-2 text-xs font-black text-green-700 dark:text-green-400 hover:underline inline-flex items-center gap-1 cursor-pointer"
-                        >
-                          Ask Krutha Guru about custom fertilizer mixing →
-                        </button>
-                      </div>
+                  <div className="h-full flex flex-col overflow-hidden">
+                    <div className="flex-1 overflow-y-auto">
+                      <SoilIntelligence user={user} profile={profile} />
                     </div>
-
                     {/* Bottom Navigation */}
-                    <div className="w-full py-4 shrink-0">
+                    <div className="w-full py-4 shrink-0 px-4">
                       <BottomNavigation 
                         activeTab={activeTab as any} 
                         setActiveTab={setActiveTab as any} 
+                        isKannada={profile?.language === 'Kannada'}
                       />
                     </div>
                   </div>
                 )}
 
                 {activeTab === 'tools' && (
-                  <div className="h-full overflow-y-auto bg-[#F8F9F5] dark:bg-stone-950 p-4 sm:p-6 pb-24 sm:pb-12 max-w-4xl mx-auto w-full space-y-6">
+                  <div className="h-full overflow-y-auto bg-[#F8F9F5] dark:bg-stone-950 p-3 sm:p-6 pb-24 sm:pb-12 max-w-4xl mx-auto w-full space-y-6 overflow-x-hidden">
+                    {/* Cost & Profit Calculator (Phase 7A.1) */}
+                    <div id="tool-cost-profit" className="scroll-mt-4">
+                      <CostProfitCalculator isKannada={profile?.language === 'Kannada'} />
+                    </div>
+
+                    {/* Nutrient & Fertilizer Calculator (Phase 7A.2) */}
+                    <div id="tool-fertilizer" className="scroll-mt-4">
+                      <FertilizerCalculator isKannada={profile?.language === 'Kannada'} />
+                    </div>
+
+                    {/* Irrigation Calculator (Phase 7A.3) */}
+                    <div id="tool-irrigation" className="scroll-mt-4">
+                      <IrrigationCalculator isKannada={profile?.language === 'Kannada'} />
+                    </div>
+
+                    {/* Spray Mixing Calculator (Phase 7A.4) */}
+                    <div id="tool-spray-mixing" className="scroll-mt-4">
+                      <SprayMixingCalculator isKannada={profile?.language === 'Kannada'} />
+                    </div>
+
                     {/* Header & Quick Action Buttons */}
-                    <div className="bg-white dark:bg-stone-900 p-5 sm:p-6 rounded-3xl border border-stone-200 dark:border-stone-800 shadow-sm">
+                    <div className="bg-white dark:bg-stone-900 p-4 sm:p-6 rounded-3xl border border-stone-200 dark:border-stone-800 shadow-sm">
                       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-stone-100 dark:border-stone-800">
                         <div>
-                          <h2 className="text-xl sm:text-2xl font-black text-stone-900 dark:text-white">Farm Management & Diagnostic Tools</h2>
-                          <p className="text-xs text-stone-500 dark:text-stone-400 mt-1">Application history, fertilizer calculators, and advisory exports</p>
+                          <h2 className="text-xl sm:text-2xl font-black text-stone-900 dark:text-white">
+                            {profile?.language === 'Kannada' ? 'ಕೃಷಿ ನಿರ್ವಹಣೆ ಮತ್ತು ವಿಶ್ಲೇಷಣಾ ಸಾಧನಗಳು' : 'Farm Management & Diagnostic Tools'}
+                          </h2>
+                          <p className="text-xs text-stone-500 dark:text-stone-400 mt-1">
+                            {profile?.language === 'Kannada' ? 'ಗೊಬ್ಬರ/ಔಷಧ ಸಿಂಪಡಣೆ ಡೈರಿ, ಕ್ಯಾಲ್ಕುಲೇಟರ್‌ಗಳು ಮತ್ತು ಸಲಹಾ ವರದಿ' : 'Application history, fertilizer calculators, and advisory exports'}
+                          </p>
                         </div>
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap sm:flex-nowrap items-center gap-2">
                           <button
                             type="button"
                             onClick={handleExportPDF}
                             disabled={isGeneratingPdf}
-                            className="px-4 py-2.5 bg-stone-900 hover:bg-stone-800 text-white rounded-2xl text-xs font-bold transition-all flex items-center gap-1.5 shadow-sm cursor-pointer disabled:opacity-50"
+                            className="px-4 py-2.5 bg-stone-900 hover:bg-stone-800 text-white rounded-2xl text-xs font-bold transition-all flex items-center gap-1.5 shadow-sm cursor-pointer disabled:opacity-50 min-h-[44px]"
                           >
                             <PrinterIcon className="w-4 h-4" />
-                            {isGeneratingPdf ? 'Generating...' : 'Export AI Farm Report'}
+                            {isGeneratingPdf 
+                              ? (profile?.language === 'Kannada' ? 'ವರದಿ ಸಿದ್ಧವಾಗುತ್ತಿದೆ...' : 'Generating...') 
+                              : (profile?.language === 'Kannada' ? 'AI ಕೃಷಿ ವರದಿ ಪಡೆಯಿರಿ' : 'Export AI Farm Report')}
                           </button>
                           <button
                             type="button"
                             onClick={() => setActiveTab('schemes')}
-                            className="px-4 py-2.5 bg-green-50 dark:bg-green-950 hover:bg-green-100 text-green-800 dark:text-green-300 rounded-2xl text-xs font-bold transition-all border border-green-200 dark:border-green-800 cursor-pointer"
+                            className="px-4 py-2.5 bg-green-50 dark:bg-green-950 hover:bg-green-100 text-green-800 dark:text-green-300 rounded-2xl text-xs font-bold transition-all border border-green-200 dark:border-green-800 cursor-pointer min-h-[44px]"
                           >
-                            Govt Schemes
+                            {profile?.language === 'Kannada' ? 'ಸರ್ಕಾರಿ ಯೋಜನೆಗಳು' : 'Govt Schemes'}
                           </button>
                         </div>
                       </div>
@@ -1230,10 +1258,10 @@ Strategic Recommendations:
                       <div className="mt-6 space-y-4">
                         <div className="flex items-center justify-between">
                           <h3 className="text-sm font-black text-stone-900 dark:text-white uppercase tracking-wider">
-                            Fertilizer & Pesticide Diary
+                            {profile?.language === 'Kannada' ? 'ರಸಗೊಬ್ಬರ ಮತ್ತು ಔಷಧ ಸಿಂಪಡಣೆ ಡೈರಿ' : 'Fertilizer & Pesticide Diary'}
                           </h3>
                           <span className="text-xs font-bold text-stone-500">
-                            {profile.appHistory?.length || 0} entries logged
+                            {profile.appHistory?.length || 0} {profile?.language === 'Kannada' ? 'ದಾಖಲೆಗಳು' : 'entries logged'}
                           </span>
                         </div>
 
@@ -1293,23 +1321,23 @@ Strategic Recommendations:
                             <p className="text-xs text-stone-400 italic py-3 text-center">No applications logged yet. Log your first spray or fertilizer above.</p>
                           ) : (
                             profile.appHistory.map((item) => (
-                              <div key={item.id} className="p-3 bg-white dark:bg-stone-900 rounded-xl border border-stone-200 dark:border-stone-800 flex items-center justify-between gap-3 text-xs">
-                                <div>
-                                  <div className="flex items-center gap-2">
+                              <div key={item.id} className="p-3 bg-white dark:bg-stone-900 rounded-xl border border-stone-200 dark:border-stone-800 flex items-center justify-between gap-2 sm:gap-3 text-xs min-w-0">
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
                                     <span className={`px-2 py-0.5 rounded-md text-[9px] font-black uppercase ${item.type === 'fertilizer' ? 'bg-blue-50 text-blue-700 dark:bg-blue-950 dark:text-blue-300' : 'bg-amber-50 text-amber-700 dark:bg-amber-950 dark:text-amber-300'}`}>
                                       {item.type}
                                     </span>
-                                    <span className="font-bold text-stone-900 dark:text-white">{item.name}</span>
+                                    <span className="font-bold text-stone-900 dark:text-white truncate">{item.name}</span>
                                     <span className="text-stone-400 font-medium">({item.crop})</span>
                                   </div>
-                                  <p className="text-stone-500 dark:text-stone-400 text-[11px] mt-0.5">
+                                  <p className="text-stone-500 dark:text-stone-400 text-[11px] mt-0.5 break-words">
                                     Dosage: {item.dosage} • Date: {item.date} {item.notes && `• ${item.notes}`}
                                   </p>
                                 </div>
                                 <button
                                   type="button"
                                   onClick={() => handleDeleteTrackerEntry(item.id)}
-                                  className="text-stone-400 hover:text-red-500 p-1.5 rounded-lg transition-colors cursor-pointer"
+                                  className="text-stone-400 hover:text-red-500 p-1.5 rounded-lg transition-colors cursor-pointer shrink-0 min-h-[36px] min-w-[36px] flex items-center justify-center"
                                   title="Delete Entry"
                                 >
                                   <TrashIcon className="w-4 h-4" />
@@ -1326,6 +1354,7 @@ Strategic Recommendations:
                       <BottomNavigation 
                         activeTab={activeTab as any} 
                         setActiveTab={setActiveTab as any} 
+                        isKannada={profile?.language === 'Kannada'}
                       />
                     </div>
                   </div>
@@ -1405,13 +1434,28 @@ Strategic Recommendations:
                     {/* New Chat Button */}
                     <button 
                       onClick={handleNewChat}
-                      className="w-full flex items-center justify-between p-2.5 bg-green-50 dark:bg-green-950/20 hover:bg-green-100 dark:hover:bg-green-950/40 text-green-800 dark:text-green-300 font-black text-[10px] uppercase tracking-wider rounded-xl transition-all border border-green-200/30 dark:border-green-900/40 shadow-xs"
+                      className="w-full flex items-center justify-between p-2.5 bg-green-50 dark:bg-green-950/20 hover:bg-green-100 dark:hover:bg-green-950/40 text-green-800 dark:text-green-300 font-black text-[10px] uppercase tracking-wider rounded-xl transition-all border border-green-200/30 dark:border-green-900/40 shadow-xs cursor-pointer"
                     >
                       <span className="flex items-center gap-1.5">
                         <SparklesIcon className="w-3.5 h-3.5" />
                         Start New Chat
                       </span>
                       <span className="text-[9px] font-mono opacity-60">Guru AI</span>
+                    </button>
+
+                    {/* My Farm Profile in Drawer */}
+                    <button 
+                      onClick={() => {
+                        setActiveTab('farm');
+                        setIsDrawerOpen(false);
+                      }}
+                      className="w-full flex items-center justify-between p-2.5 bg-stone-100 dark:bg-stone-850 hover:bg-green-50 dark:hover:bg-green-950/30 text-stone-800 dark:text-stone-200 font-black text-[10px] uppercase tracking-wider rounded-xl transition-all border border-stone-200/50 dark:border-stone-800 shadow-xs cursor-pointer"
+                    >
+                      <span className="flex items-center gap-1.5">
+                        <HomeModernIcon className="w-3.5 h-3.5 text-green-600" />
+                        {profile?.language === 'Kannada' ? 'ನನ್ನ ಜಮೀನು (My Farm)' : 'My Farm Profile'}
+                      </span>
+                      <span className="text-[9px] font-mono text-green-600">Phase 1</span>
                     </button>
 
                     {/* Chat Search History List */}
@@ -1457,68 +1501,39 @@ Strategic Recommendations:
                     </div>
                   </div>
 
-                  {/* Section 2: Soil Health Card (with real file loader) matching Sketch 3 */}
+                  {/* Section 2: Soil Intelligence Navigation */}
                   <div className="space-y-3">
                     <div className="flex justify-between items-center">
-                      <h4 className="text-xs font-black text-stone-500 dark:text-stone-400 uppercase tracking-widest">Soil Health Card</h4>
-                      {profile.soilHealthCardUrl && (
-                        <span className="text-[9px] font-black uppercase bg-green-50 text-green-700 dark:bg-green-950/40 dark:text-green-300 px-2 py-0.5 rounded-full border border-green-100 dark:border-green-900">
-                          Verified
-                        </span>
-                      )}
+                      <h4 className="text-xs font-black text-stone-500 dark:text-stone-400 uppercase tracking-widest">Soil Intelligence</h4>
                     </div>
                     
-                    {!profile.soilHealthCardUrl ? (
-                      <div className="border-2 border-dashed border-stone-300 dark:border-stone-750 rounded-2xl p-4 text-center space-y-3 bg-stone-50/50 dark:bg-stone-950/30">
-                        <ArrowUpTrayIcon className="w-8 h-8 text-stone-400 mx-auto" />
-                        <div className="space-y-1">
-                          <p className="text-xs font-bold text-stone-700 dark:text-stone-300">Feed soil report to Guru</p>
-                          <p className="text-[10px] text-stone-400 dark:text-stone-500">Supports PDF or Report Image</p>
+                    <div className="p-4 bg-stone-50 dark:bg-stone-950 rounded-2xl border border-stone-200/50 dark:border-stone-850 space-y-3">
+                      <div className="flex items-start gap-2.5">
+                        <div className="p-2 bg-green-100 dark:bg-green-950 rounded-xl text-green-700 dark:text-green-300 shrink-0">
+                          <DocumentCheckIcon className="w-5 h-5" />
                         </div>
-                        <label className="inline-flex items-center gap-1.5 px-4 py-2 bg-[#15803d] hover:bg-green-700 text-white text-[11px] font-black uppercase tracking-wider rounded-xl shadow-md cursor-pointer transition-colors">
-                          <input 
-                            type="file" 
-                            accept="image/*,application/pdf" 
-                            className="hidden" 
-                            onChange={handleSoilUpload} 
-                            disabled={isUploadingSoil}
-                          />
-                          {isUploadingSoil ? 'Saving...' : '-> UPLOAD'}
-                        </label>
-                      </div>
-                    ) : (
-                      <div className="p-4 bg-stone-50 dark:bg-stone-950 rounded-2xl border border-stone-200/50 dark:border-stone-850 space-y-3">
-                        <div className="flex items-start gap-2.5">
-                          <div className="p-2 bg-green-100 dark:bg-green-950 rounded-xl text-green-700 dark:text-green-300 shrink-0">
-                            <DocumentCheckIcon className="w-5 h-5" />
-                          </div>
-                          <div className="min-w-0 flex-1">
-                            <p className="text-xs font-black text-stone-800 dark:text-stone-200 truncate leading-tight">
-                              {profile.soilHealthCardName || "soil_health_card.pdf"}
-                            </p>
-                            <p className="text-[9px] text-stone-400 dark:text-stone-500 font-bold mt-0.5">100% cloud persistent</p>
-                          </div>
-                        </div>
-                        <div className="grid grid-cols-2 gap-2">
-                          <button
-                            type="button"
-                            onClick={() => setSoilReportOpen(true)}
-                            className="py-2.5 bg-green-50 hover:bg-green-100 text-green-800 dark:bg-green-950/30 dark:hover:bg-green-950/60 dark:text-green-300 rounded-xl text-[10px] font-black uppercase tracking-wider transition-colors border border-green-100 dark:border-green-900"
-                          >
-                            View Report
-                          </button>
-                          <label className="py-2.5 bg-stone-100 hover:bg-stone-200 dark:bg-[#1c1917] dark:hover:bg-stone-800 text-stone-700 dark:text-stone-300 rounded-xl text-[10px] font-black text-center uppercase tracking-wider cursor-pointer border border-stone-200/30 dark:border-stone-800 transition-colors">
-                            <input 
-                              type="file" 
-                              accept="image/*,application/pdf" 
-                              className="hidden" 
-                              onChange={handleSoilUpload} 
-                            />
-                            Re-upload
-                          </label>
+                        <div className="min-w-0 flex-1">
+                          <p className="text-xs font-black text-stone-800 dark:text-stone-200 leading-tight">
+                            Soil Health & Laboratory Records
+                          </p>
+                          <p className="text-[10px] text-stone-500 dark:text-stone-400 font-medium mt-0.5">
+                            Lab-tested soil parameters and ICAR/UAS guidance
+                          </p>
                         </div>
                       </div>
-                    )}
+                      <button
+                        type="button"
+                        id="drawer-nav-soil-btn"
+                        onClick={() => {
+                          setIsDrawerOpen(false);
+                          setActiveTab('soil');
+                        }}
+                        className="w-full py-2.5 bg-[#15803d] hover:bg-green-700 text-white rounded-xl text-xs font-black uppercase tracking-wider transition-colors shadow-sm flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <span>Open Soil Intelligence</span>
+                        <ArrowRightIcon className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
                   </div>
 
                   {/* Section 3: Mode [Light / Dark] matching Sketch 3 */}
@@ -1565,7 +1580,7 @@ Strategic Recommendations:
                           <div className="space-y-1.5">
                             <label className="text-[10px] font-black uppercase tracking-widest text-[#15803d]">Language preference</label>
                             <div className="flex flex-wrap gap-1.5">
-                              {['English', 'Hindi', 'Telugu', 'Tamil'].map(lang => (
+                              {['Kannada', 'English', 'Hindi', 'Telugu', 'Tamil'].map(lang => (
                                 <button
                                   key={lang}
                                   onClick={() => handleUpdateLanguage(lang)}
@@ -1585,7 +1600,7 @@ Strategic Recommendations:
                   <div className="border-t border-stone-100 dark:border-stone-850 pt-5 space-y-3.5">
                     <h4 className="text-xs font-black text-stone-500 dark:text-stone-400 uppercase tracking-widest pl-1">My Crops</h4>
                     <div className="flex flex-wrap gap-1.5">
-                      {Array.from(new Set(['Wheat', 'Paddy', 'Chilli', 'Soybean', 'Sugarcane', 'Cotton', ...(profile.preferredCrops || [])])).map(crop => {
+                      {Array.from(new Set(['Arecanut', 'Coffee', 'Black Pepper', 'Coconut', 'Paddy', 'Wheat', 'Chilli', 'Soybean', 'Sugarcane', 'Cotton', ...(profile.preferredCrops || [])])).map(crop => {
                         const active = (profile.preferredCrops || []).includes(crop);
                         return (
                           <button
@@ -1710,104 +1725,6 @@ Strategic Recommendations:
                 </div>
               </motion.div>
             </>
-          )}
-
-          {/* Soil Health Card Detailed Parameters Report Pop-up Overlay */}
-          {soilReportOpen && profile?.soilHealthReport && (
-            <motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              className="fixed inset-0 bg-stone-900/60 backdrop-blur-md z-[130] flex items-center justify-center p-4 select-none font-outfit"
-            >
-              <motion.div
-                initial={{ scale: 0.95, y: 30 }}
-                animate={{ scale: 1, y: 0 }}
-                exit={{ scale: 0.95, y: 30 }}
-                className="bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 rounded-[36px] max-w-sm w-full p-6 sm:p-8 space-y-6 shadow-2xl relative"
-              >
-                <button
-                  onClick={() => setSoilReportOpen(false)}
-                  className="absolute top-5 right-5 p-1.5 bg-stone-100 dark:bg-stone-800 hover:bg-stone-200 dark:hover:bg-stone-700 text-stone-500 hover:text-stone-800 dark:text-stone-300 rounded-full transition-colors"
-                >
-                  <XMarkIcon className="w-5 h-5" />
-                </button>
-
-                <div>
-                  <motion.span 
-                    initial={{ scale: 0 }}
-                    animate={{ scale: 1 }}
-                    className="px-3.5 py-1 text-[9px] font-black uppercase tracking-widest bg-green-100 text-green-800 dark:bg-green-950 dark:text-green-300 rounded-full inline-block"
-                  >
-                    Soil Health Diagnosis
-                  </motion.span>
-                  <h3 className="text-2xl font-black text-stone-900 dark:text-white leading-tight mt-1.5">
-                    Verified Soil Report
-                  </h3>
-                  <p className="text-[11px] text-stone-400 dark:text-stone-500 font-bold uppercase tracking-wider">
-                    {profile.soilHealthCardName || 'soil_diagnostics.pdf'}
-                  </p>
-                </div>
-
-                <div className="space-y-3.5 bg-stone-50 dark:bg-stone-950 p-4 rounded-3xl border border-stone-200/40 dark:border-stone-850">
-                  <div className="flex justify-between items-center text-xs pb-2 border-b border-stone-200/30 dark:border-stone-850">
-                    <span className="font-extrabold text-stone-500 dark:text-stone-400">Parameter</span>
-                    <span className="font-extrabold text-stone-500 dark:text-stone-400">Measured Value</span>
-                  </div>
-                  <div className="space-y-2 text-xs font-bold text-stone-800 dark:text-stone-200">
-                    <div className="flex justify-between">
-                      <span className="text-stone-500 dark:text-stone-400">Soil pH:</span>
-                      <span>{profile.soilHealthReport.ph}</span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span className="text-stone-500 dark:text-stone-400">Nitrogen (N):</span>
-                      <span>{profile.soilHealthReport.nitrogen}</span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span className="text-stone-500 dark:text-stone-400">Phosphorus (P):</span>
-                      <span className="text-red-500 dark:text-red-400">{profile.soilHealthReport.phosphorus}</span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span className="text-stone-500 dark:text-stone-400">Potassium (K):</span>
-                      <span>{profile.soilHealthReport.potassium}</span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span className="text-stone-500 dark:text-stone-400">Organic Carbon:</span>
-                      <span className="text-orange-500">{profile.soilHealthReport.organicCarbon}</span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span className="text-stone-500 dark:text-stone-400">Zinc (Zn):</span>
-                      <span className="text-red-500 dark:text-red-400">{profile.soilHealthReport.zinc}</span>
-                    </div>
-                    <div className="flex justify-between pt-1 border-t border-stone-200/25 dark:border-stone-850">
-                      <span className="text-stone-500 dark:text-stone-400">Soil Texture:</span>
-                      <span>{profile.soilHealthReport.soilType}</span>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="space-y-3 pt-2">
-                  <button
-                    onClick={() => {
-                      setSoilReportOpen(false);
-                      setIsDrawerOpen(false);
-                      setChatInitialQuery(`Analyze my Soil Health Card results: pH is ${profile.soilHealthReport?.ph}, Nitrogen is ${profile.soilHealthReport?.nitrogen}, Phosphorus is ${profile.soilHealthReport?.phosphorus}, Potassium is ${profile.soilHealthReport?.potassium}, zinc is deficient. Tell me fertilizer doses & crops suited.`);
-                      setActiveTab('chat');
-                    }}
-                    className="w-full py-4 bg-green-700 text-white rounded-2xl text-xs font-black uppercase tracking-widest hover:bg-green-600 transition-all active:scale-95 shadow-lg flex items-center justify-center gap-2"
-                  >
-                    Ask Guru for Treatment
-                    <ArrowRightIcon className="w-4 h-4" />
-                  </button>
-                  <button
-                    onClick={() => setSoilReportOpen(false)}
-                    className="w-full py-3 bg-stone-100 hover:bg-stone-200 text-stone-800 dark:bg-stone-800 dark:hover:bg-stone-700 dark:text-white rounded-2xl text-xs font-black uppercase tracking-widest transition-colors"
-                  >
-                    Close Report
-                  </button>
-                </div>
-              </motion.div>
-            </motion.div>
           )}
 
           {isNotifOpen && (
