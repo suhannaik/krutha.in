@@ -589,34 +589,41 @@ Strategic Recommendations:
 
   useEffect(() => {
     if (profile) {
-      // Fetch daily bulletin on mount
-      fetchDailyUpdates();
-      // Periodically check for updates every 5 minutes
-      const interval = setInterval(fetchDailyUpdates, 300000);
-      return () => clearInterval(interval);
+      // The AI bulletin is a once-per-day feature. Never poll the expensive AI endpoint.
+      void fetchDailyUpdates();
     }
   }, [profile]);
 
   const fetchDailyUpdates = async () => {
     if (!profile) return;
-    
-    // Check if we should show bulletin
+
+    // Check if we should show bulletin. Do not generate another one if already shown today.
     const today = new Date().toISOString().split('T')[0];
     const forceShow = bulletinShownRef.current !== today;
 
-    // Resolve farmer location & context with fallback
-    const resolvedContext = await resolveFarmerContext(profile.district || profile.location || profile.user?.name || 'Shivamogga');
-    const locationCoords = (resolvedContext.latitude && resolvedContext.longitude) 
-      ? { lat: resolvedContext.latitude, lng: resolvedContext.longitude } 
-      : undefined;
-
-    const bulletin = await gemini.getDailyBulletin(profile, locationCoords);
-    
     if (forceShow) {
-      setBulletinContent(bulletin);
-      setIsBulletinOpen(true);
-      localStorage.setItem('lastBulletinDate', today);
-      bulletinShownRef.current = today;
+      try {
+        const resolvedContext = await resolveFarmerContext(profile.district || profile.location || 'Shivamogga');
+        const locationCoords = (resolvedContext.latitude && resolvedContext.longitude)
+          ? { lat: resolvedContext.latitude, lng: resolvedContext.longitude }
+          : undefined;
+        const bulletin = await gemini.getDailyBulletin(profile, locationCoords);
+        setBulletinContent(bulletin);
+        setIsBulletinOpen(true);
+        localStorage.setItem('lastBulletinDate', today);
+        bulletinShownRef.current = today;
+        const newNotif: AppNotification = {
+          id: Date.now().toString(),
+          type: 'market',
+          title: 'Daily Market & Weather Guru',
+          content: bulletin,
+          timestamp: new Date(),
+          isRead: false
+        };
+        setNotifications(prev => [newNotif, ...prev].slice(0, 10));
+      } catch (error) {
+        console.warn('[DAILY BULLETIN] Skipped; Guru chat remains independent.', error);
+      }
     }
 
     // Also fetch quick rates for ticker
@@ -636,15 +643,6 @@ Strategic Recommendations:
        console.error("Ticker fetch error", e);
     }
 
-    const newNotif: AppNotification = {
-      id: Date.now().toString(),
-      type: 'market',
-      title: 'Daily Market & Weather Guru',
-      content: bulletin,
-      timestamp: new Date(),
-      isRead: false
-    };
-    setNotifications(prev => [newNotif, ...prev].slice(0, 10));
   };
 
   const handleSearch = (query: string) => {
@@ -1201,6 +1199,24 @@ Strategic Recommendations:
 
                 {activeTab === 'tools' && (
                   <div className="h-full overflow-y-auto bg-[#F8F9F5] dark:bg-stone-950 p-3 sm:p-6 pb-24 sm:pb-12 max-w-4xl mx-auto w-full space-y-6 overflow-x-hidden">
+                    <div className="sticky top-0 z-20 rounded-2xl border border-stone-200 dark:border-stone-800 bg-white/95 dark:bg-stone-900/95 backdrop-blur p-3 shadow-sm">
+                      <p className="px-1 pb-2 text-xs font-black uppercase tracking-wide text-stone-500 dark:text-stone-400">
+                        {profile?.language === 'Kannada' ? 'ಕ್ಯಾಲ್ಕುಲೇಟರ್ ಆಯ್ಕೆಮಾಡಿ' : 'Jump to a calculator'}
+                      </p>
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                        {[
+                          { id: 'tool-cost-profit', en: 'Cost & Profit', kn: 'ವೆಚ್ಚ ಮತ್ತು ಲಾಭ' },
+                          { id: 'tool-fertilizer', en: 'Fertilizer', kn: 'ಗೊಬ್ಬರ' },
+                          { id: 'tool-irrigation', en: 'Irrigation', kn: 'ನೀರಾವರಿ' },
+                          { id: 'tool-spray-mixing', en: 'Spray Mixing', kn: 'ಸಿಂಪಡಣೆ ಮಿಶ್ರಣ' }
+                        ].map(tool => (
+                          <button key={tool.id} type="button" onClick={() => document.getElementById(tool.id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+                            className="min-h-[42px] rounded-xl border border-emerald-200 dark:border-emerald-900 bg-emerald-50 dark:bg-emerald-950/50 px-2 py-2 text-xs font-bold text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900">
+                            {profile?.language === 'Kannada' ? tool.kn : tool.en}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
                     {/* Cost & Profit Calculator (Phase 7A.1) */}
                     <div id="tool-cost-profit" className="scroll-mt-4">
                       <CostProfitCalculator isKannada={profile?.language === 'Kannada'} />

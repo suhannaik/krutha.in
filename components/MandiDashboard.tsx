@@ -140,7 +140,7 @@ export const MandiDashboard: React.FC<MandiDashboardProps> = ({
       const district = districtFilter && districtFilter !== 'ALL' ? districtFilter : '';
       if (district) params.append('district', district);
       
-      params.append('limit', '60');
+      params.append('limit', '100');
 
       const response = await fetch(`/api/mandi/rates?${params.toString()}`);
       if (!response.ok) {
@@ -314,6 +314,14 @@ export const MandiDashboard: React.FC<MandiDashboardProps> = ({
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && searchQuery.trim()) {
+                  // Search the official API for crops outside the initially loaded popular list.
+                  setSelectedCrop('ALL');
+                  setSelectedMarket('ALL');
+                  void fetchVerifiedRates(searchQuery.trim(), selectedDistrict);
+                }
+              }}
               placeholder="Search crop, APMC, or district (e.g. Arecanut, ಅಡಿಕೆ, Shivamogga)..."
               className="w-full pl-9.5 pr-4 py-2.5 bg-stone-50 dark:bg-stone-950 border border-stone-200 dark:border-stone-800 rounded-xl text-xs sm:text-sm font-semibold text-stone-900 dark:text-stone-100 placeholder-stone-400 focus:outline-none focus:ring-2 focus:ring-emerald-600 transition-all"
             />

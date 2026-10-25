@@ -161,7 +161,7 @@ export class GeminiService {
 
   async getDailyBulletin(profile: FarmerProfile, location?: { lat: number; lng: number }): Promise<string> {
     const history = profile.lastSearches?.join(', ') || 'General farming';
-    const crops = profile.preferredCrops?.join(', ') || 'Modern modern modern crops';
+    const crops = profile.preferredCrops?.join(', ') || 'not specified';
     
     const prompt = `Act as Krutha AI. Create a COMPREHENSIVE MANDATORY morning bulletin for a farmer.
     Details:
@@ -180,7 +180,7 @@ export class GeminiService {
     Format: Engaging, wise elder tone, under 250 words. Use emojis. Start with a warm greeting in ${profile.language}.`;
 
     try {
-      const response = await fetch('/api/ai/chat', {
+      const response = await fetch('/api/ai/daily-bulletin', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ query: prompt, profile })

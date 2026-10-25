@@ -498,7 +498,12 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({
         return;
       }
 
-      let responseText = data.text || '';
+      let responseText = typeof data.text === 'string' ? data.text.trim() : '';
+      if (!responseText) {
+        throw new Error(profile.language === 'Kannada' || profile.language === 'kn'
+          ? 'ಉತ್ತರ ಖಾಲಿಯಾಗಿದೆ. ದಯವಿಟ್ಟು ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.'
+          : 'Krutha received an empty answer. Please try again.');
+      }
       const modelMessageId = (Date.now() + 1).toString();
 
       // Parse optional media tags if any in text

@@ -1045,6 +1045,62 @@ function detectClarificationAnswer(
   return { isAnswering: false };
 }
 
+// Dedicated, independently rate-limited daily bulletin endpoint.
+// IMPORTANT: automatic bulletin requests must never share the interactive Guru chat route.
+const bulletinRateLimit = new Map<string, { count: number; resetAt: number }>();
+app.post('/api/ai/daily-bulletin', async (req: any, res: any) => {
+  const ip = getClientIp(req);
+  const now = Date.now();
+  const current = bulletinRateLimit.get(ip);
+  if (bulletinRateLimit.size > 2000) {
+    for (const [key, value] of bulletinRateLimit.entries()) {
+      if (now > value.resetAt) bulletinRateLimit.delete(key);
+    }
+  }
+  if (current && now <= current.resetAt && current.count >= 3) {
+    return res.status(429).json({ success: false, error: 'Daily bulletin limit reached. Please try again later.' });
+  }
+  if (!current || now > current.resetAt) bulletinRateLimit.set(ip, { count: 1, resetAt: now + 60_000 });
+  else bulletinRateLimit.set(ip, { count: current.count + 1, resetAt: current.resetAt });
+
+  const promptText = typeof req.body?.query === 'string' ? req.body.query.trim() : '';
+  if (!promptText) return res.status(400).json({ success: false, error: 'Bulletin prompt is required.' });
+  const rawKey = process.env.GEMINI_API_KEY || '';
+  const apiKey = rawKey.trim().replace(/^['"]|['"]$/g, '');
+  if (!apiKey || apiKey === 'YOUR_GEMINI_API_KEY_HERE') {
+    return res.status(503).json({ success: false, error: 'AI service temporarily unavailable.' });
+  }
+
+  let timeoutHandle: any;
+  try {
+    const ai = new GoogleGenAI({ apiKey });
+    const timeoutPromise = new Promise((_, reject) => {
+      timeoutHandle = setTimeout(() => reject(new Error('DAILY_BULLETIN_TIMEOUT')), 20_000);
+    });
+    const generation = callGeminiGenerateContent(ai, {
+      model: getActiveGeminiModel(),
+      contents: [{ role: 'user', parts: [{ text: promptText }] }],
+      config: {
+        maxOutputTokens: 700,
+        temperature: 0.3,
+        systemInstruction: 'Create a concise, clearly qualified agricultural information bulletin. Never invent current weather or market prices; clearly say when verified live data is unavailable.'
+      }
+    });
+    const result: any = await Promise.race([generation, timeoutPromise]);
+    if (timeoutHandle) clearTimeout(timeoutHandle);
+    const text = typeof result?.text === 'string' ? result.text.trim() : '';
+    if (!text) return res.status(502).json({ success: false, error: 'Daily bulletin was empty.' });
+    return res.status(200).json({ success: true, text });
+  } catch (error: any) {
+    if (timeoutHandle) clearTimeout(timeoutHandle);
+    console.warn('[DAILY BULLETIN] Generation failed:', error?.message || error);
+    return res.status(error?.message === 'DAILY_BULLETIN_TIMEOUT' ? 504 : 502).json({
+      success: false,
+      error: 'Daily bulletin is temporarily unavailable.'
+    });
+  }
+});
+
 // 4. NON-STREAMING JSON AI CHAT (KRUTHA GURU)
 app.post('/api/ai/chat', async (req: any, res: any) => {
   const clientIp = getClientIp(req);
