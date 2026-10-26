@@ -498,7 +498,17 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({
         return;
       }
 
-      let responseText = typeof data.text === 'string' ? data.text.trim() : '';
+      if (process.env.NODE_ENV !== 'production') {
+        console.log('[GURU CHAT DIAGNOSTIC] Parsed response data:', { success: data?.success, type: data?.type, hasText: !!data?.text, hasReply: !!data?.reply });
+      }
+
+      let responseText = typeof data.text === 'string' && data.text.trim()
+        ? data.text.trim()
+        : typeof data.reply === 'string' && data.reply.trim()
+        ? data.reply.trim()
+        : typeof data.message === 'string' && data.message.trim()
+        ? data.message.trim()
+        : '';
       if (!responseText) {
         throw new Error(profile.language === 'Kannada' || profile.language === 'kn'
           ? 'ಉತ್ತರ ಖಾಲಿಯಾಗಿದೆ. ದಯವಿಟ್ಟು ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.'

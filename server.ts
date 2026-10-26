@@ -1090,7 +1090,7 @@ app.post('/api/ai/daily-bulletin', async (req: any, res: any) => {
     if (timeoutHandle) clearTimeout(timeoutHandle);
     const text = typeof result?.text === 'string' ? result.text.trim() : '';
     if (!text) return res.status(502).json({ success: false, error: 'Daily bulletin was empty.' });
-    return res.status(200).json({ success: true, text });
+    return res.status(200).json({ success: true, type: 'answer', text, reply: text });
   } catch (error: any) {
     if (timeoutHandle) clearTimeout(timeoutHandle);
     console.warn('[DAILY BULLETIN] Generation failed:', error?.message || error);

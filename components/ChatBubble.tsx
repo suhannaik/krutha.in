@@ -67,30 +67,39 @@ export const ChatBubble = React.memo(function ChatBubble({
           </div>
         )}
 
-        {/* Message Content: Formatted with ReactMarkdown */}
+        {/* Message Content: Formatted with ReactMarkdown with safe fallback */}
         {isUser ? (
           <div className="whitespace-pre-wrap leading-relaxed font-medium text-sm sm:text-base">
             {message.text}
           </div>
         ) : (
-          <div className="markdown-content text-sm sm:text-base leading-relaxed text-stone-800 dark:text-stone-100 space-y-2.5 font-medium">
-            <ReactMarkdown 
-              remarkPlugins={[remarkGfm]}
-              components={{
-                h1: ({node, ...props}) => <h1 className="text-lg sm:text-xl font-black text-stone-900 dark:text-white mt-3 mb-1.5 tracking-tight" {...props} />,
-                h2: ({node, ...props}) => <h2 className="text-base sm:text-lg font-black text-stone-900 dark:text-white mt-3 mb-1 tracking-tight" {...props} />,
-                h3: ({node, ...props}) => <h3 className="text-sm sm:text-base font-black text-stone-900 dark:text-white mt-2.5 mb-1" {...props} />,
-                p: ({node, ...props}) => <p className="leading-relaxed my-1" {...props} />,
-                ul: ({node, ...props}) => <ul className="list-disc pl-5 my-1.5 space-y-1" {...props} />,
-                ol: ({node, ...props}) => <ol className="list-decimal pl-5 my-1.5 space-y-1" {...props} />,
-                li: ({node, ...props}) => <li className="leading-relaxed" {...props} />,
-                strong: ({node, ...props}) => <strong className="font-extrabold text-stone-900 dark:text-white" {...props} />,
-                hr: ({node, ...props}) => <hr className="my-3 border-stone-200 dark:border-stone-800" {...props} />,
-                blockquote: ({node, ...props}) => <blockquote className="pl-3 border-l-4 border-green-600 my-2 italic bg-green-50/50 dark:bg-green-950/20 p-2 rounded-r-lg" {...props} />
-              }}
-            >
-              {message.text}
-            </ReactMarkdown>
+          <div className="markdown-content text-sm sm:text-base leading-relaxed text-stone-900 dark:text-stone-100 space-y-2.5 font-medium">
+            {(() => {
+              try {
+                return (
+                  <ReactMarkdown 
+                    remarkPlugins={[remarkGfm]}
+                    components={{
+                      h1: ({node, ...props}) => <h1 className="text-lg sm:text-xl font-black text-stone-900 dark:text-white mt-3 mb-1.5 tracking-tight" {...props} />,
+                      h2: ({node, ...props}) => <h2 className="text-base sm:text-lg font-black text-stone-900 dark:text-white mt-3 mb-1 tracking-tight" {...props} />,
+                      h3: ({node, ...props}) => <h3 className="text-sm sm:text-base font-black text-stone-900 dark:text-white mt-2.5 mb-1" {...props} />,
+                      p: ({node, ...props}) => <p className="leading-relaxed my-1" {...props} />,
+                      ul: ({node, ...props}) => <ul className="list-disc pl-5 my-1.5 space-y-1" {...props} />,
+                      ol: ({node, ...props}) => <ol className="list-decimal pl-5 my-1.5 space-y-1" {...props} />,
+                      li: ({node, ...props}) => <li className="leading-relaxed" {...props} />,
+                      strong: ({node, ...props}) => <strong className="font-extrabold text-stone-900 dark:text-white" {...props} />,
+                      hr: ({node, ...props}) => <hr className="my-3 border-stone-200 dark:border-stone-800" {...props} />,
+                      blockquote: ({node, ...props}) => <blockquote className="pl-3 border-l-4 border-green-600 my-2 italic bg-green-50/50 dark:bg-green-950/20 p-2 rounded-r-lg" {...props} />
+                    }}
+                  >
+                    {message.text}
+                  </ReactMarkdown>
+                );
+              } catch (mdErr) {
+                console.warn('[CHAT BUBBLE] ReactMarkdown render failed, falling back to plain text:', mdErr);
+                return <div className="whitespace-pre-wrap">{message.text}</div>;
+              }
+            })()}
           </div>
         )}
 
