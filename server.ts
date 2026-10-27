@@ -711,7 +711,7 @@ const isAdmin = async (req: any, res: any, next: any) => {
 app.get("/api/health", (req, res) => {
   res.status(200).json({
     status: "ok",
-    ai: process.env.GEMINI_API_KEY ? "configured" : "missing_key",
+    ai: process.env.GEMINI_API_KEY || process.env.API_KEY || process.env.GOOGLE_API_KEY ? "configured" : "missing_key",
     timestamp: new Date().toISOString()
   });
 });
@@ -1065,7 +1065,7 @@ app.post('/api/ai/daily-bulletin', async (req: any, res: any) => {
 
   const promptText = typeof req.body?.query === 'string' ? req.body.query.trim() : '';
   if (!promptText) return res.status(400).json({ success: false, error: 'Bulletin prompt is required.' });
-  const rawKey = process.env.GEMINI_API_KEY || '';
+  const rawKey = process.env.GEMINI_API_KEY || process.env.API_KEY || process.env.GOOGLE_API_KEY || '';
   const apiKey = rawKey.trim().replace(/^['"]|['"]$/g, '');
   if (!apiKey || apiKey === 'YOUR_GEMINI_API_KEY_HERE') {
     return res.status(503).json({ success: false, error: 'AI service temporarily unavailable.' });
@@ -1137,7 +1137,7 @@ app.post('/api/ai/chat', async (req: any, res: any) => {
   }
 
   // 2. Validate backend GEMINI_API_KEY
-  const rawKey = process.env.GEMINI_API_KEY || '';
+  const rawKey = process.env.GEMINI_API_KEY || process.env.API_KEY || process.env.GOOGLE_API_KEY || '';
   const apiKey = rawKey.trim().replace(/^["']|["']$/g, '');
 
   if (!apiKey || apiKey === 'YOUR_GEMINI_API_KEY_HERE') {
@@ -1423,7 +1423,7 @@ app.post('/api/tts/cloud-fallback', async (req: any, res: any) => {
 app.post("/api/ai/structured-advisory", async (req, res) => {
   const { location, crop } = req.body;
   try {
-    const rawKey = process.env.GEMINI_API_KEY || '';
+    const rawKey = process.env.GEMINI_API_KEY || process.env.API_KEY || process.env.GOOGLE_API_KEY || '';
     const apiKey = rawKey.trim().replace(/^["']|["']$/g, '');
     if (!apiKey) return res.status(500).json({ error: "API Key missing" });
 
@@ -1511,7 +1511,7 @@ async function getUserExpectationsAnalysis(queries: string[]): Promise<any> {
   ];
 
   try {
-    const rawKey = process.env.GEMINI_API_KEY || '';
+    const rawKey = process.env.GEMINI_API_KEY || process.env.API_KEY || process.env.GOOGLE_API_KEY || '';
     const apiKey = rawKey.trim().replace(/^["']|["']$/g, '');
     if (!apiKey || apiKey === 'YOUR_GEMINI_API_KEY_HERE') {
       throw new Error("Missing API Key");

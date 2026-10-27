@@ -32,6 +32,23 @@ interface ChatInterfaceProps {
 
 export const MAX_IMAGE_FALLBACK_BYTES = 5 * 1024 * 1024; // 5 MiB hard maximum fallback size
 
+export function extractApiResponseText(data: any): string {
+  if (!data || typeof data !== 'object') {
+    console.warn('[GURU CHAT] extractApiResponseText received invalid data payload:', data);
+    return '';
+  }
+  const text = typeof data.text === 'string' ? data.text.trim() : '';
+  const reply = typeof data.reply === 'string' ? data.reply.trim() : '';
+  const message = typeof data.message === 'string' ? data.message.trim() : '';
+  const response = typeof data.response === 'string' ? data.response.trim() : '';
+
+  const resolved = text || reply || message || response;
+  if (!resolved) {
+    console.warn('[GURU CHAT] Warning: API response contained empty text across all fields (text, reply, message, response). Avoiding appending empty bubble.', data);
+  }
+  return resolved;
+}
+
 export function sanitizeChatErrorMessage(rawError: any, isKannada: boolean): string {
   const text = typeof rawError === 'string' ? rawError : rawError?.message || '';
 
@@ -502,13 +519,7 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({
         console.log('[GURU CHAT DIAGNOSTIC] Parsed response data:', { success: data?.success, type: data?.type, hasText: !!data?.text, hasReply: !!data?.reply });
       }
 
-      let responseText = typeof data.text === 'string' && data.text.trim()
-        ? data.text.trim()
-        : typeof data.reply === 'string' && data.reply.trim()
-        ? data.reply.trim()
-        : typeof data.message === 'string' && data.message.trim()
-        ? data.message.trim()
-        : '';
+      let responseText = extractApiResponseText(data);
       if (!responseText) {
         throw new Error(profile.language === 'Kannada' || profile.language === 'kn'
           ? 'ಉತ್ತರ ಖಾಲಿಯಾಗಿದೆ. ದಯವಿಟ್ಟು ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.'

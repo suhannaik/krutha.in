@@ -51,7 +51,7 @@ export const ChatBubble = React.memo(function ChatBubble({
         className={`max-w-[90%] md:max-w-[75%] rounded-[24px] sm:rounded-[32px] p-4 sm:p-6 shadow-md relative ${
           isUser 
           ? 'bg-green-700 text-white shadow-green-900/10' 
-          : 'bg-white dark:bg-stone-900 text-stone-850 dark:text-stone-100 border border-stone-200/80 dark:border-stone-800 shadow-stone-200/50 dark:shadow-none'
+          : 'bg-white dark:bg-stone-900 text-stone-900 dark:text-stone-100 border border-stone-200/80 dark:border-stone-800 shadow-stone-200/50 dark:shadow-none'
         }`}
       >
         {message.image && (
@@ -70,7 +70,7 @@ export const ChatBubble = React.memo(function ChatBubble({
         {/* Message Content: Formatted with ReactMarkdown with safe fallback */}
         {isUser ? (
           <div className="whitespace-pre-wrap leading-relaxed font-medium text-sm sm:text-base">
-            {message.text}
+            {message.text || ''}
           </div>
         ) : (
           <div className="markdown-content text-sm sm:text-base leading-relaxed text-stone-900 dark:text-stone-100 space-y-2.5 font-medium">
@@ -92,12 +92,12 @@ export const ChatBubble = React.memo(function ChatBubble({
                       blockquote: ({node, ...props}) => <blockquote className="pl-3 border-l-4 border-green-600 my-2 italic bg-green-50/50 dark:bg-green-950/20 p-2 rounded-r-lg" {...props} />
                     }}
                   >
-                    {message.text}
+                    {message.text || ''}
                   </ReactMarkdown>
                 );
               } catch (mdErr) {
                 console.warn('[CHAT BUBBLE] ReactMarkdown render failed, falling back to plain text:', mdErr);
-                return <div className="whitespace-pre-wrap">{message.text}</div>;
+                return <div className="whitespace-pre-wrap">{message.text || ''}</div>;
               }
             })()}
           </div>
