@@ -24,7 +24,7 @@ steps:
       - '--region=asia-south1'
       - '--platform=managed'
       - '--allow-unauthenticated'
-      - '--update-env-vars=NODE_ENV=production,GEMINI_API_KEY=${_GEMINI_API_KEY}'
+      - '--update-env-vars=NODE_ENV=production,API_KEY=${_API_KEY}'
 
 images:
   - 'asia-south1-docker.pkg.dev/$PROJECT_ID/cloud-run-source-deploy/krutha.in/krutha:$SHORT_SHA'
